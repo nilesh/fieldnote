@@ -3,6 +3,7 @@ import { Save, Eye, EyeOff } from "lucide-react";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useThemeStore } from "@/stores/themeStore";
 import type { AppSettings } from "@/types";
+import { PROVIDERS, TRANSCRIPTION_MODELS, getProvider } from "@/lib/models";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -115,16 +116,7 @@ export default function SettingsPage() {
   };
 
   // Available summary models per provider
-  const summaryModels =
-    form.defaultSummaryProvider === "openai"
-      ? [
-          { value: "gpt-4o", label: "GPT-4o" },
-          { value: "gpt-4o-mini", label: "GPT-4o Mini" },
-        ]
-      : [
-          { value: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
-          { value: "claude-opus-4", label: "Claude Opus 4" },
-        ];
+  const summaryModels = getProvider(form.defaultSummaryProvider).models;
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden text-foreground">
@@ -151,7 +143,7 @@ export default function SettingsPage() {
               <CardContent className="px-5 py-0">
                 <SettingsRow
                   label="OpenAI API Key"
-                  description="Required for Whisper transcription and GPT models"
+                  description="Required for transcription and GPT models"
                 >
                   <ApiKeyInput
                     value={form.openaiApiKey}
@@ -162,12 +154,32 @@ export default function SettingsPage() {
                 <SettingsRow
                   label="Anthropic API Key"
                   description="Required for Claude models"
-                  noBorder
                 >
                   <ApiKeyInput
                     value={form.anthropicApiKey}
                     onChange={(v) => set("anthropicApiKey", v)}
                     placeholder="sk-ant-..."
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  label="xAI API Key"
+                  description="Required for Grok models"
+                >
+                  <ApiKeyInput
+                    value={form.xaiApiKey}
+                    onChange={(v) => set("xaiApiKey", v)}
+                    placeholder="xai-..."
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  label="Moonshot API Key"
+                  description="Required for Kimi models"
+                  noBorder
+                >
+                  <ApiKeyInput
+                    value={form.moonshotApiKey}
+                    onChange={(v) => set("moonshotApiKey", v)}
+                    placeholder="sk-..."
                   />
                 </SettingsRow>
               </CardContent>
@@ -193,8 +205,11 @@ export default function SettingsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="whisper-1">Whisper 1 (OpenAI)</SelectItem>
-                      <SelectItem value="whisper-large-v3">Whisper Large v3</SelectItem>
+                      {TRANSCRIPTION_MODELS.map((m) => (
+                        <SelectItem key={m.value} value={m.value}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </SettingsRow>
@@ -206,11 +221,10 @@ export default function SettingsPage() {
                     value={form.defaultSummaryProvider}
                     onValueChange={(v) => {
                       const provider = v as AppSettings["defaultSummaryProvider"];
-                      const defaultModel = provider === "openai" ? "gpt-4o" : "claude-sonnet-4-5";
                       const next = {
                         ...form,
                         defaultSummaryProvider: provider,
-                        defaultSummaryModel: defaultModel as AppSettings["defaultSummaryModel"],
+                        defaultSummaryModel: getProvider(provider).defaultModel,
                       };
                       setForm(next);
                       setSaved(false);
@@ -221,8 +235,11 @@ export default function SettingsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="anthropic">Anthropic</SelectItem>
-                      <SelectItem value="openai">OpenAI</SelectItem>
+                      {PROVIDERS.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </SettingsRow>

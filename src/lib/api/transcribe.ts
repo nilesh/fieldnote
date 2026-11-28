@@ -1,10 +1,10 @@
 /**
- * Transcription via OpenAI Whisper API
+ * Transcription via the OpenAI audio transcription API
  * Sends an audio file and returns timestamped segments.
  */
 
 import { fetch } from "@tauri-apps/plugin-http";
-import type { TranscriptionSegment } from "@/types";
+import type { TranscriptionSegment, TranscriptionModel } from "@/types";
 
 const WHISPER_URL = "https://api.openai.com/v1/audio/transcriptions";
 
@@ -19,14 +19,18 @@ export async function transcribeAudio(
   apiKey: string,
   audioData: Uint8Array,
   filename: string,
-  language?: string
+  language?: string,
+  model: TranscriptionModel = "whisper-1"
 ): Promise<WhisperSegment[]> {
   const blob = new Blob([audioData.buffer as ArrayBuffer], { type: "audio/mpeg" });
   const form = new FormData();
   form.append("file", blob, filename);
-  form.append("model", "whisper-1");
-  form.append("response_format", "verbose_json");
-  form.append("timestamp_granularities[]", "segment");
+  form.append("model", model);
+  // Only whisper-1 returns segment timestamps; gpt-transcribe returns plain text.
+  if (model === "whisper-1") {
+    form.append("response_format", "verbose_json");
+    form.append("timestamp_granularities[]", "segment");
+  }
   if (language) {
     form.append("language", language);
   }
@@ -41,11 +45,14 @@ export async function transcribeAudio(
 
   if (!resp.ok) {
     const err = await resp.text();
-    throw new Error(`Whisper API error ${resp.status}: ${err}`);
+    throw new Error(`Transcription API error ${resp.status}: ${err}`);
   }
 
-  const result = await resp.json() as { segments: WhisperSegment[] };
-  return result.segments ?? [];
+  const result = await resp.json() as { segments?: WhisperSegment[]; text?: string };
+  if (result.segments?.length) return result.segments;
+  // No timestamps available: keep the whole transcript as one segment.
+  const text = result.text?.trim();
+  return text ? [{ id: 0, start: 0, end: 0, text }] : [];
 }
 
 /** Convert Whisper segments to our TranscriptionSegment format */

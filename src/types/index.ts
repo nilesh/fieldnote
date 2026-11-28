@@ -132,14 +132,29 @@ export interface HiNotesFileInfo {
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
-export type LLMProvider = "openai" | "anthropic";
-export type TranscriptionModel = "whisper-1" | "whisper-large-v3";
-export type SummaryModel = "gpt-4o" | "gpt-4o-mini" | "claude-opus-4" | "claude-sonnet-4-5";
+// Model lists and labels live in src/lib/models.ts — keep the two in sync.
+export type LLMProvider = "openai" | "anthropic" | "xai" | "moonshot";
+export type TranscriptionModel = "whisper-1" | "gpt-transcribe";
+export type SummaryModel =
+  | "claude-opus-5-5"
+  | "claude-sonnet-5-5"
+  | "claude-haiku-5-5"
+  | "gpt-6.2-astra"
+  | "gpt-6.2-sol"
+  | "gpt-6.1-terra"
+  | "gpt-6-luna"
+  | "grok-4.7"
+  | "grok-4.3"
+  | "kimi-k3.1-pro"
+  | "kimi-k3.1-pro-highspeed"
+  | "kimi-k3";
 
 export interface AppSettings {
   // API keys
   openaiApiKey: string;
   anthropicApiKey: string;
+  xaiApiKey: string;
+  moonshotApiKey: string;
 
   // Model selection
   defaultSummaryProvider: LLMProvider;
@@ -165,8 +180,10 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   openaiApiKey: "",
   anthropicApiKey: "",
+  xaiApiKey: "",
+  moonshotApiKey: "",
   defaultSummaryProvider: "anthropic",
-  defaultSummaryModel: "claude-sonnet-4-5",
+  defaultSummaryModel: "claude-sonnet-5-5",
   transcriptionModel: "whisper-1",
   autoTranscribeOnImport: false,
   autoSummarizeAfterTranscript: false,

@@ -17,6 +17,7 @@ import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { transcribeAudio, toTranscriptionSegments } from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
+import { getProviderApiKey } from "@/lib/models";
 import type { Note, NoteState, TranscriptionSegment } from "@/types";
 import { VOICE_COLORS } from "@/lib/theme";
 
@@ -477,7 +478,8 @@ export default function ImportWizard({
           apiKey,
           audioData,
           mp3Name,
-          settings.defaultLanguage || undefined
+          settings.defaultLanguage || undefined,
+          settings.transcriptionModel
         );
 
         const segments = toTranscriptionSegments(note.id, whisperSegs, settings.transcriptionModel);
@@ -506,8 +508,7 @@ export default function ImportWizard({
       setTranscriptionProgress(60);
 
       const provider = settings.defaultSummaryProvider;
-      const summaryApiKey =
-        provider === "anthropic" ? settings.anthropicApiKey : settings.openaiApiKey;
+      const summaryApiKey = getProviderApiKey(settings, provider);
 
       if (summaryApiKey && allSegs.length > 0) {
         const summaryText = await summarize(

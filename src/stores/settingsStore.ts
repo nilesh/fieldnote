@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { Store } from "@tauri-apps/plugin-store";
 import type { AppSettings } from "@/types";
 import { DEFAULT_SETTINGS } from "@/types";
+import { normalizeSettings } from "@/lib/models";
 
 let _store: Store | null = null;
 
@@ -27,7 +28,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const store = await getStore();
     const saved = await store.get<Partial<AppSettings>>("settings");
     set({
-      settings: { ...DEFAULT_SETTINGS, ...(saved ?? {}) },
+      settings: normalizeSettings({ ...DEFAULT_SETTINGS, ...(saved ?? {}) }),
       loaded: true,
     });
   },

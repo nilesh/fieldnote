@@ -19,6 +19,7 @@ import { useThemeStore } from "@/stores/themeStore";
 import { formatDuration, formatDateTime } from "@/lib/utils";
 import { transcribeAudio, toTranscriptionSegments } from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
+import { getProvider, getProviderApiKey } from "@/lib/models";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import ReactMarkdown from "react-markdown";
@@ -179,7 +180,8 @@ export default function MeetingDetailPage() {
         settings.openaiApiKey,
         data,
         audioFilename,
-        settings.defaultLanguage || undefined
+        settings.defaultLanguage || undefined,
+        settings.transcriptionModel
       );
       const segs = toTranscriptionSegments(id, whisperSegments, settings.transcriptionModel);
       await setTranscriptions(id, segs);
@@ -194,12 +196,9 @@ export default function MeetingDetailPage() {
 
   const runSummary = async () => {
     if (!note || !id || segments.length === 0) return;
-    const apiKey =
-      settings.defaultSummaryProvider === "anthropic"
-        ? settings.anthropicApiKey
-        : settings.openaiApiKey;
+    const apiKey = getProviderApiKey(settings, settings.defaultSummaryProvider);
     if (!apiKey) {
-      setError(`${settings.defaultSummaryProvider} API key not set in Settings`);
+      setError(`${getProvider(settings.defaultSummaryProvider).label} API key not set in Settings`);
       return;
     }
     setError(null);
