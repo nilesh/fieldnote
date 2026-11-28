@@ -76,7 +76,6 @@ const CMD_QUERY_FILE_COUNT:  u16 = 6;
 const CMD_QUERY_FILE_LIST:   u16 = 4;
 const CMD_TRANSFER_FILE:     u16 = 5;
 const CMD_DELETE_FILE:       u16 = 7;
-const CMD_GET_FILE_BLOCK:    u16 = 13;
 
 // ─── Known VIDs / PIDs ────────────────────────────────────────────────────────
 const VID_HIDOCK:  u16 = 0x10D6;
@@ -418,39 +417,21 @@ impl UsbSession {
             data.extend_from_slice(&ack.body);
         }
 
-        // Step 2: Pull data in batches using GET_FILE_BLOCK (cmd 13) with
-        // current offset. The device sends a burst of CMD 5 packets per request.
+        // Step 2: The device streams the rest of the file as CMD 5 packets on
+        // its own. Do NOT send GET_FILE_BLOCK here: the stream does not need
+        // it, and the stray command leaves the device unresponsive to the
+        // first command of the next session (5 s receive timeout).
         let mut req_count: u32 = 0;
         while data.len() < length as usize {
-            let offset = data.len() as u32;
-            let offset_bytes = offset.to_be_bytes();
-            let seq = self.next_seq();
-            self.write_packet(CMD_GET_FILE_BLOCK, seq, &offset_bytes)?;
-
-            // Read all packets from this batch
-            let mut batch_bytes = 0usize;
-            loop {
-                match self.recv_packet(10_000) {
-                    Ok(pkt) => {
-                        if pkt.body.is_empty() { break; }
-                        batch_bytes += pkt.body.len();
-                        data.extend_from_slice(&pkt.body);
-                        if data.len() >= length as usize { break; }
-                    }
-                    Err(_) => break, // timeout = end of batch
-                }
-            }
-
+            let pkt = self.recv_packet(10_000).map_err(|e| {
+                format!("{e} after {} of {} bytes of {name}", data.len(), length)
+            })?;
             req_count += 1;
-            if req_count <= 3 || req_count % 50 == 0 {
-                eprintln!(
-                    "[USB DEBUG] get_file batch#{}: +{} bytes, total={}/{}",
-                    req_count, batch_bytes, data.len(), length
-                );
+            if pkt.id != CMD_TRANSFER_FILE {
+                eprintln!("[USB DEBUG] get_file: skipping cmd={} len={}", pkt.id, pkt.body.len());
+                continue;
             }
-
-            // No progress in this batch — device has nothing more
-            if batch_bytes == 0 { break; }
+            data.extend_from_slice(&pkt.body);
         }
 
         eprintln!(

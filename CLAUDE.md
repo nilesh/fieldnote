@@ -42,7 +42,7 @@ Both directions use the same packet structure:
 - TRANSFER_FILE = 5
 - QUERY_FILE_COUNT = 6
 - DELETE_FILE = 7
-- GET_FILE_BLOCK = 13
+- GET_FILE_BLOCK = 13 (not used: after TRANSFER_FILE the device streams the whole file as CMD 5 packets; sending 13 mid-download makes the next session's first command time out)
 - FACTORY_RESET = 61451
 - GET_BATTERY_STATUS = 4100
 
@@ -59,20 +59,12 @@ Per file: 1 byte version + 3 bytes name_len + N bytes filename + 4 bytes size + 
 - VID 0x10D6: PIDs 0xB00C (H1), 0xB00D (H1E), 0xB00E (P1), 0xB00F (P1 Mini)
 - VID 0x388F: PIDs 0x0100-0x0103, 0x0240
 
-## Current USB Issue (ACTIVE BUG)
-On macOS 15 (Sequoia), `accessoryd` (MFi authenticator daemon) holds the USB device.
-- `ioreg` shows `"iAPAuthenticator" = "pid 61532, accessoryd"` on the HiDock_P1 node
-- `nusb` crate uses `IOUSBDeviceOpen()` — fails with exclusive access error
-- Switched to `rusb` (libusb) which uses `IOUSBDeviceOpenSeize()` — STILL failing
-- Need to determine: does the error come from `open()` or `claim_interface()`?
-- Error messages now tagged with `USB_OPEN_FAILED` / `USB_CLAIM_FAILED` / `USB_ALT_FAILED` for diagnosis
-
-### Possible next steps
-1. If `open()` succeeds but `claim_interface(0)` fails: try interface 1 or 2 instead (iAP may be on 0)
-2. If `open()` fails: may need to go lower-level with IOKit FFI, or find a way to tell accessoryd to release
-3. Consider listing the device's configuration descriptor to see which interfaces and endpoints exist
-4. Try `handle.reset()` after open and before claim
-5. Check if a different libusb version / build fixes the macOS 15 issue
+## USB Access on macOS (resolved)
+Native connect works on macOS 15 (verified 28 Nov 2026: open, device info, 141-file list).
+- The vendored `libusb1-sys` patch (`USBInterfaceOpenSeize`) takes interface 0 from `accessoryd`, which attaches to the P1 as `iAPAuthenticator` but is not an exclusive owner.
+- The device is single-owner. If HiNotes in Chrome (or any other app) has claimed it, `claim_interface(0)` fails with `USB_CLAIM_FAILED … held by "Google Chrome"` and the seize is refused. Disconnect in HiNotes or close that tab; HiNotes fails the same way when Fieldnote holds the device.
+- Check the owner via `UsbExclusiveOwner` in the `ioreg` output below.
+- Diagnostic: `cargo run --example usb_probe` from `src-tauri/` (set `LIBUSB_DEBUG=3` for libusb logs).
 
 ### Useful debug command
 ```bash

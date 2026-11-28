@@ -2,7 +2,7 @@ use tauri::Manager;
 
 mod commands;
 mod db;
-mod usb;
+pub mod usb;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
