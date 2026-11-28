@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { readFile } from "@tauri-apps/plugin-fs";
 import {
   Upload,
   Usb,
@@ -15,9 +14,9 @@ import {
 import { useThemeStore } from "@/stores/themeStore";
 import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { transcribeAudio, toTranscriptionSegments } from "@/lib/api/transcribe";
+import { transcribeFile, transcriptionBlocker, toTranscriptionSegments } from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
-import { getProviderApiKey } from "@/lib/models";
+import { getProviderApiKey, isProviderReady } from "@/lib/models";
 import type { Note, NoteState, TranscriptionSegment } from "@/types";
 import { VOICE_COLORS } from "@/lib/theme";
 
@@ -446,9 +445,9 @@ export default function ImportWizard({
       return;
     }
 
-    const apiKey = settings.openaiApiKey;
-    if (!apiKey) {
-      setTranscriptionError("OpenAI API key not configured. Go to Settings to add it.");
+    const blocker = transcriptionBlocker(settings);
+    if (blocker) {
+      setTranscriptionError(blocker);
       return;
     }
 
@@ -469,18 +468,10 @@ export default function ImportWizard({
           audioPath = await invoke<string>("convert_hda_to_mp3", { filePath: note.filePath });
         }
 
-        // Read audio file
-        const audioData = await readFile(audioPath);
         const mp3Name = note.filename.replace(/\.[^.]+$/, ".mp3");
 
-        // Transcribe via Whisper
-        const whisperSegs = await transcribeAudio(
-          apiKey,
-          audioData,
-          mp3Name,
-          settings.defaultLanguage || undefined,
-          settings.transcriptionModel
-        );
+        // Transcribe with the model chosen in Settings (local or OpenAI)
+        const whisperSegs = await transcribeFile(settings, audioPath, mp3Name);
 
         const segments = toTranscriptionSegments(note.id, whisperSegs, settings.transcriptionModel);
         await setTranscriptions(note.id, segments);
@@ -510,7 +501,7 @@ export default function ImportWizard({
       const provider = settings.defaultSummaryProvider;
       const summaryApiKey = getProviderApiKey(settings, provider);
 
-      if (summaryApiKey && allSegs.length > 0) {
+      if (isProviderReady(settings, provider) && allSegs.length > 0) {
         const summaryText = await summarize(
           provider,
           summaryApiKey,

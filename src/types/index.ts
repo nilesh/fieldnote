@@ -133,8 +133,13 @@ export interface HiNotesFileInfo {
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
 // Model lists and labels live in src/lib/models.ts — keep the two in sync.
-export type LLMProvider = "openai" | "anthropic" | "xai" | "moonshot";
-export type TranscriptionModel = "whisper-1" | "gpt-transcribe";
+export type LLMProvider = "openai" | "anthropic" | "claude-code" | "xai" | "moonshot";
+export type TranscriptionModel =
+  | "whisper-1"
+  | "gpt-transcribe"
+  | "local-whisper-base"
+  | "local-whisper-small"
+  | "local-whisper-turbo";
 export type SummaryModel =
   | "claude-opus-5-5"
   | "claude-sonnet-5-5"

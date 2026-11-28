@@ -17,9 +17,9 @@ import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useThemeStore } from "@/stores/themeStore";
 import { formatDuration, formatDateTime } from "@/lib/utils";
-import { transcribeAudio, toTranscriptionSegments } from "@/lib/api/transcribe";
+import { transcribeFile, transcriptionBlocker, toTranscriptionSegments } from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
-import { getProvider, getProviderApiKey } from "@/lib/models";
+import { getProvider, getProviderApiKey, isProviderReady } from "@/lib/models";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import ReactMarkdown from "react-markdown";
@@ -161,8 +161,9 @@ export default function MeetingDetailPage() {
 
   const runTranscription = async () => {
     if (!note || !id) return;
-    if (!settings.openaiApiKey) {
-      setError("OpenAI API key not set in Settings");
+    const blocker = transcriptionBlocker(settings);
+    if (blocker) {
+      setError(blocker);
       return;
     }
     setError(null);
@@ -175,14 +176,7 @@ export default function MeetingDetailPage() {
         audioPath = await invoke<string>("convert_hda_to_mp3", { filePath: note.filePath });
         audioFilename = note.filename.replace(/\.hda$/i, ".mp3");
       }
-      const data = await readFile(audioPath);
-      const whisperSegments = await transcribeAudio(
-        settings.openaiApiKey,
-        data,
-        audioFilename,
-        settings.defaultLanguage || undefined,
-        settings.transcriptionModel
-      );
+      const whisperSegments = await transcribeFile(settings, audioPath, audioFilename);
       const segs = toTranscriptionSegments(id, whisperSegments, settings.transcriptionModel);
       await setTranscriptions(id, segs);
       await updateNote(id, { state: "transcribed" });
@@ -197,7 +191,7 @@ export default function MeetingDetailPage() {
   const runSummary = async () => {
     if (!note || !id || segments.length === 0) return;
     const apiKey = getProviderApiKey(settings, settings.defaultSummaryProvider);
-    if (!apiKey) {
+    if (!isProviderReady(settings, settings.defaultSummaryProvider)) {
       setError(`${getProvider(settings.defaultSummaryProvider).label} API key not set in Settings`);
       return;
     }

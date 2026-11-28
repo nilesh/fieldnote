@@ -1,0 +1,286 @@
+//! Local AI tools run as subprocesses: no API keys involved.
+//!
+//!   - Transcription: whisper.cpp (`whisper-cli`). Model files are downloaded
+//!     to the app data dir on first use.
+//!   - Summaries: the `claude` CLI (Claude Code) in print mode, which uses the
+//!     login already stored on this machine.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tauri::Manager;
+use tokio::io::AsyncWriteExt;
+
+/// Directories where Homebrew and user-level installers put CLI tools. Apps
+/// launched from Finder do not inherit the shell PATH, so these are searched
+/// explicitly and passed on to child processes.
+fn tool_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join(".claude/local"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    dirs
+}
+
+fn find_tool(name: &str) -> Option<PathBuf> {
+    tool_dirs().into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn child_path() -> std::ffi::OsString {
+    std::env::join_paths(tool_dirs()).unwrap_or_default()
+}
+
+/// Last few lines of a tool's stderr, for error messages.
+fn stderr_tail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(4)..].join(" | ")
+}
+
+// ─── Transcription ────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalSegment {
+    pub id: u32,
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+struct WhisperCppOutput {
+    #[serde(default)]
+    transcription: Vec<WhisperCppSegment>,
+}
+
+#[derive(Deserialize)]
+struct WhisperCppSegment {
+    offsets: WhisperCppOffsets,
+    text: String,
+}
+
+/// Segment start and end in milliseconds.
+#[derive(Deserialize)]
+struct WhisperCppOffsets {
+    from: u64,
+    to: u64,
+}
+
+const MODEL_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
+
+/// GGML file for a model option ("base", "small", "turbo").
+fn model_file_name(model: &str) -> Result<&'static str, String> {
+    match model {
+        "base" => Ok("ggml-base.bin"),
+        "small" => Ok("ggml-small.bin"),
+        "turbo" => Ok("ggml-large-v3-turbo-q5_0.bin"),
+        other => Err(format!("Unknown local Whisper model: {other}")),
+    }
+}
+
+/// Run a tool to completion, returning an error with its stderr tail on failure.
+async fn run_tool(mut cmd: tokio::process::Command, name: &str) -> Result<(), String> {
+    let out = cmd
+        .env("PATH", child_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to run {name}: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} exited with code {}: {}",
+            out.status.code().unwrap_or(-1),
+            stderr_tail(&out.stderr)
+        ))
+    }
+}
+
+/// Return the path of the model file, downloading it on first use.
+async fn ensure_model(models_dir: &Path, model: &str) -> Result<PathBuf, String> {
+    let file_name = model_file_name(model)?;
+    let path = models_dir.join(file_name);
+    if path.is_file() {
+        return Ok(path);
+    }
+
+    std::fs::create_dir_all(models_dir).map_err(|e| e.to_string())?;
+    let partial = models_dir.join(format!("{file_name}.part"));
+
+    let mut curl = tokio::process::Command::new("/usr/bin/curl");
+    curl.args(["--fail", "--location", "--silent", "--show-error", "--output"])
+        .arg(&partial)
+        .arg(format!("{MODEL_BASE_URL}/{file_name}"));
+    if let Err(e) = run_tool(curl, "curl").await {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("Could not download the Whisper model {file_name}: {e}"));
+    }
+
+    std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Transcribe an audio file with whisper.cpp (`whisper-cli`) and return its
+/// timestamped segments. `model` is "base", "small" or "turbo"; the model file
+/// is kept in `models_dir` and downloaded there the first time it is used.
+pub async fn transcribe_with_whisper_cpp(
+    models_dir: &Path,
+    file_path: &str,
+    model: &str,
+    language: Option<String>,
+) -> Result<Vec<LocalSegment>, String> {
+    let whisper = find_tool("whisper-cli").ok_or_else(|| {
+        "Local Whisper is not installed. Install it with: brew install whisper-cpp".to_string()
+    })?;
+    let ffmpeg = find_tool("ffmpeg")
+        .ok_or_else(|| "ffmpeg is not installed. Install it with: brew install ffmpeg".to_string())?;
+
+    let model_path = ensure_model(models_dir, model).await?;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let work_dir = std::env::temp_dir().join(format!("fieldnote-whisper-{nanos}"));
+    std::fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
+
+    let result = async {
+        // whisper.cpp expects 16 kHz mono WAV.
+        let wav = work_dir.join("audio.wav");
+        let mut convert = tokio::process::Command::new(ffmpeg);
+        convert
+            .args(["-y", "-i", file_path, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+            .arg(&wav);
+        run_tool(convert, "ffmpeg").await?;
+
+        let out_prefix = work_dir.join("transcript");
+        let lang = language
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| "auto".to_string());
+        let mut transcribe = tokio::process::Command::new(whisper);
+        transcribe
+            .arg("-m")
+            .arg(&model_path)
+            .arg("-f")
+            .arg(&wav)
+            .args(["-l", &lang, "-oj", "-np", "-of"])
+            .arg(&out_prefix);
+        run_tool(transcribe, "whisper-cli").await?;
+
+        let json = std::fs::read_to_string(out_prefix.with_extension("json"))
+            .map_err(|e| format!("whisper-cli produced no transcript: {e}"))?;
+        let parsed: WhisperCppOutput = serde_json::from_str(&json)
+            .map_err(|e| format!("Unreadable whisper-cli output: {e}"))?;
+
+        Ok(parsed
+            .transcription
+            .into_iter()
+            .filter(|s| !s.text.trim().is_empty())
+            .enumerate()
+            .map(|(i, s)| LocalSegment {
+                id: i as u32,
+                start: s.offsets.from as f64 / 1000.0,
+                end: s.offsets.to as f64 / 1000.0,
+                text: s.text,
+            })
+            .collect())
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&work_dir);
+    result
+}
+
+/// Tauri command: local transcription with models stored in the app data dir.
+#[tauri::command]
+pub async fn transcribe_local(
+    app: tauri::AppHandle,
+    file_path: String,
+    model: String,
+    language: Option<String>,
+) -> Result<Vec<LocalSegment>, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    transcribe_with_whisper_cpp(&models_dir, &file_path, &model, language).await
+}
+
+// ─── Summaries ────────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct ClaudeResult {
+    #[serde(default)]
+    is_error: bool,
+    #[serde(default)]
+    result: String,
+}
+
+/// Generate text with the local `claude` CLI using the machine's Claude login.
+/// Runs with no tools and none of the user's Claude Code customisations, so
+/// it behaves as a plain text model.
+#[tauri::command]
+pub async fn summarize_with_claude_cli(
+    model: String,
+    system_prompt: String,
+    prompt: String,
+) -> Result<String, String> {
+    let claude = find_tool("claude").ok_or_else(|| {
+        "Claude Code is not installed. Install it and sign in, or choose another summary provider."
+            .to_string()
+    })?;
+
+    let mut child = tokio::process::Command::new(claude)
+        .args(["-p", "--safe-mode", "--no-session-persistence"])
+        .args(["--tools", ""])
+        .args(["--model", &model])
+        .args(["--system-prompt", &system_prompt])
+        .args(["--output-format", "json"])
+        // A neutral directory, so no project instructions are picked up.
+        .current_dir(std::env::temp_dir())
+        .env("PATH", child_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run claude: {e}"))?;
+
+    // Write the prompt while the output is being collected, so a long
+    // transcript cannot stall on a full pipe.
+    let mut stdin = child.stdin.take().ok_or("claude stdin unavailable")?;
+    let writer = tokio::spawn(async move {
+        let _ = stdin.write_all(prompt.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
+
+    let out = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("Failed to run claude: {e}"))?;
+    let _ = writer.await;
+
+    // Print mode reports failures (such as not being signed in) in the JSON
+    // result as well as through the exit code.
+    let parsed: Option<ClaudeResult> = serde_json::from_slice(&out.stdout).ok();
+    match parsed {
+        Some(r) if !r.is_error && out.status.success() => Ok(r.result),
+        Some(r) => Err(format!("Claude Code error: {}", r.result)),
+        None => Err(format!(
+            "claude exited with code {}: {}",
+            out.status.code().unwrap_or(-1),
+            stderr_tail(&out.stderr)
+        )),
+    }
+}

@@ -1,10 +1,13 @@
 /**
- * Transcription via the OpenAI audio transcription API
+ * Transcription via the OpenAI audio transcription API or local Whisper
  * Sends an audio file and returns timestamped segments.
  */
 
 import { fetch } from "@tauri-apps/plugin-http";
-import type { TranscriptionSegment, TranscriptionModel } from "@/types";
+import { invoke } from "@tauri-apps/api/core";
+import { readFile } from "@tauri-apps/plugin-fs";
+import type { AppSettings, TranscriptionSegment, TranscriptionModel } from "@/types";
+import { isLocalTranscription, localWhisperModel } from "@/lib/models";
 
 const WHISPER_URL = "https://api.openai.com/v1/audio/transcriptions";
 
@@ -53,6 +56,36 @@ export async function transcribeAudio(
   // No timestamps available: keep the whole transcript as one segment.
   const text = result.text?.trim();
   return text ? [{ id: 0, start: 0, end: 0, text }] : [];
+}
+
+/**
+ * Transcribe an audio file with the model chosen in Settings: on this Mac for
+ * the local Whisper options, otherwise through the OpenAI API.
+ */
+export async function transcribeFile(
+  settings: AppSettings,
+  audioPath: string,
+  filename: string
+): Promise<WhisperSegment[]> {
+  const model = settings.transcriptionModel;
+  const language = settings.defaultLanguage || undefined;
+
+  if (isLocalTranscription(model)) {
+    return invoke<WhisperSegment[]>("transcribe_local", {
+      filePath: audioPath,
+      model: localWhisperModel(model),
+      language,
+    });
+  }
+
+  const audioData = await readFile(audioPath);
+  return transcribeAudio(settings.openaiApiKey, audioData, filename, language, model);
+}
+
+/** Why transcription cannot run with the current settings, or null if it can. */
+export function transcriptionBlocker(settings: AppSettings): string | null {
+  if (isLocalTranscription(settings.transcriptionModel) || settings.openaiApiKey) return null;
+  return "OpenAI API key not set. Add it in Settings, or choose a Local Whisper transcription model.";
 }
 
 /** Convert Whisper segments to our TranscriptionSegment format */

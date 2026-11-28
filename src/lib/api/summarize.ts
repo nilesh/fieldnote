@@ -1,8 +1,10 @@
 /**
- * Summarization via Anthropic Claude or an OpenAI-compatible API (OpenAI, xAI, Moonshot)
+ * Summarization via Anthropic Claude (API key or local Claude Code login)
+ * or an OpenAI-compatible API (OpenAI, xAI, Moonshot)
  */
 
 import { fetch } from "@tauri-apps/plugin-http";
+import { invoke } from "@tauri-apps/api/core";
 import type { TranscriptionSegment, LLMProvider, SummaryModel } from "@/types";
 import { resolveModel } from "@/lib/models";
 
@@ -100,16 +102,33 @@ export async function summarizeWithClaude(
   return text;
 }
 
+// ─── Claude Code (local login) ────────────────────────────────────────────────
+
+/** Summarize through the local `claude` CLI, using this Mac's Claude login. */
+export async function summarizeWithClaudeCode(
+  segments: TranscriptionSegment[],
+  model: SummaryModel,
+  systemPrompt: string = DEFAULT_SYSTEM_PROMPT
+): Promise<string> {
+  return invoke<string>("summarize_with_claude_cli", {
+    model,
+    systemPrompt,
+    prompt: `Please summarize this transcript:\n\n${buildTranscriptText(segments)}`,
+  });
+}
+
 // ─── OpenAI-compatible (OpenAI, xAI, Moonshot) ────────────────────────────────
 
-const CHAT_COMPLETIONS: Record<Exclude<LLMProvider, "anthropic">, { label: string; url: string }> = {
+type ChatCompletionsProvider = Exclude<LLMProvider, "anthropic" | "claude-code">;
+
+const CHAT_COMPLETIONS: Record<ChatCompletionsProvider, { label: string; url: string }> = {
   openai: { label: "OpenAI", url: "https://api.openai.com/v1/chat/completions" },
   xai: { label: "xAI", url: "https://api.x.ai/v1/chat/completions" },
   moonshot: { label: "Moonshot", url: "https://api.moonshot.ai/v1/chat/completions" },
 };
 
 export async function summarizeWithChatCompletions(
-  provider: Exclude<LLMProvider, "anthropic">,
+  provider: ChatCompletionsProvider,
   apiKey: string,
   segments: TranscriptionSegment[],
   model: SummaryModel,
@@ -163,6 +182,9 @@ export async function summarize(
   const m = resolveModel(provider, model);
   if (provider === "anthropic") {
     return summarizeWithClaude(apiKey, segments, m, systemPrompt);
+  }
+  if (provider === "claude-code") {
+    return summarizeWithClaudeCode(segments, m, systemPrompt);
   }
   return summarizeWithChatCompletions(provider, apiKey, segments, m, systemPrompt);
 }

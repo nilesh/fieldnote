@@ -10,7 +10,8 @@ type ApiKeyField = "openaiApiKey" | "anthropicApiKey" | "xaiApiKey" | "moonshotA
 export interface ProviderInfo {
   id: LLMProvider;
   label: string;
-  keyField: ApiKeyField;
+  /** Settings field holding the API key; null when the provider needs none. */
+  keyField: ApiKeyField | null;
   defaultModel: SummaryModel;
   models: { value: SummaryModel; label: string }[];
 }
@@ -20,6 +21,18 @@ export const PROVIDERS: ProviderInfo[] = [
     id: "anthropic",
     label: "Anthropic",
     keyField: "anthropicApiKey",
+    defaultModel: "claude-sonnet-5-5",
+    models: [
+      { value: "claude-opus-5-5", label: "Claude Opus 5.5" },
+      { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+      { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+    ],
+  },
+  {
+    // Runs the local Claude Code CLI, which uses the login stored on this Mac.
+    id: "claude-code",
+    label: "Claude (local login)",
+    keyField: null,
     defaultModel: "claude-sonnet-5-5",
     models: [
       { value: "claude-opus-5-5", label: "Claude Opus 5.5" },
@@ -65,7 +78,22 @@ export const PROVIDERS: ProviderInfo[] = [
 export const TRANSCRIPTION_MODELS: { value: TranscriptionModel; label: string }[] = [
   { value: "whisper-1", label: "Whisper 1 (timestamps)" },
   { value: "gpt-transcribe", label: "GPT Transcribe (no timestamps)" },
+  { value: "local-whisper-base", label: "Local Whisper Base" },
+  { value: "local-whisper-small", label: "Local Whisper Small" },
+  { value: "local-whisper-turbo", label: "Local Whisper Turbo" },
 ];
+
+const LOCAL_WHISPER_PREFIX = "local-whisper-";
+
+/** True when transcription runs on this Mac and needs no API key. */
+export function isLocalTranscription(model: TranscriptionModel): boolean {
+  return model.startsWith(LOCAL_WHISPER_PREFIX);
+}
+
+/** Whisper CLI model name ("base", "small", "turbo") for a local option. */
+export function localWhisperModel(model: TranscriptionModel): string {
+  return model.slice(LOCAL_WHISPER_PREFIX.length);
+}
 
 export function getProvider(id: LLMProvider): ProviderInfo {
   return PROVIDERS.find((p) => p.id === id) ?? PROVIDERS[0];
@@ -78,7 +106,13 @@ export function resolveModel(provider: LLMProvider, model: string): SummaryModel
 }
 
 export function getProviderApiKey(settings: AppSettings, provider: LLMProvider): string {
-  return settings[getProvider(provider).keyField];
+  const { keyField } = getProvider(provider);
+  return keyField ? settings[keyField] : "";
+}
+
+/** True when the provider can be called: it has its API key, or needs none. */
+export function isProviderReady(settings: AppSettings, provider: LLMProvider): boolean {
+  return getProvider(provider).keyField === null || getProviderApiKey(settings, provider) !== "";
 }
 
 // Retired model IDs from earlier versions, mapped to their current equivalent.

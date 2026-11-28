@@ -2,6 +2,7 @@ use tauri::Manager;
 
 mod commands;
 mod db;
+pub mod local_ai;
 pub mod usb;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -23,6 +24,8 @@ pub fn run() {
             commands::usb_download_and_save,
             commands::usb_delete_file,
             commands::check_usb_device,
+            local_ai::transcribe_local,
+            local_ai::summarize_with_claude_cli,
         ])
         .setup(|app| {
             // Ensure app data directory exists
