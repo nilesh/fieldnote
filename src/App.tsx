@@ -5,12 +5,16 @@ import { useNotesStore } from "@/stores/notesStore";
 import { useThemeStore } from "@/stores/themeStore";
 import { useDeviceStore } from "@/stores/deviceStore";
 import Layout from "@/components/Layout";
-import DashboardPage from "@/pages/DashboardPage";
+import MeetingsPage, { NoMeetingSelected } from "@/pages/MeetingsPage";
 import MeetingDetailPage from "@/pages/MeetingDetailPage";
 import DevicePage from "@/pages/DevicePage";
-import SettingsPage from "@/pages/SettingsPage";
+import SettingsWindow from "@/pages/SettingsWindow";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import SearchModal from "@/components/SearchModal";
 import ImportWizard from "@/components/ImportWizard";
+
+const IS_SETTINGS_WINDOW = getCurrentWindow().label === "settings";
 
 export default function App() {
   const loadSettings = useSettingsStore((s) => s.load);
@@ -59,6 +63,14 @@ export default function App() {
     };
   }, [handleKeyDown, handleOpenSearch, handleOpenImport]);
 
+  // The Settings window saves on every change; pick those changes up here.
+  useEffect(() => {
+    const unlisten = listen("settings-changed", () => loadSettings());
+    return () => {
+      unlisten.then((off) => off());
+    };
+  }, [loadSettings]);
+
   if (!ready) {
     return (
       <div
@@ -94,6 +106,11 @@ export default function App() {
     );
   }
 
+  // The same bundle serves both windows; the Settings window shows only settings.
+  if (IS_SETTINGS_WINDOW) {
+    return <SettingsWindow />;
+  }
+
   return (
     <BrowserRouter>
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
@@ -101,10 +118,12 @@ export default function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Navigate to="/meetings" replace />} />
-          <Route path="/meetings" element={<DashboardPage />} />
-          <Route path="/meetings/:id" element={<MeetingDetailPage />} />
+          <Route path="/meetings" element={<MeetingsPage />}>
+            <Route index element={<NoMeetingSelected />} />
+            <Route path=":id" element={<MeetingDetailPage />} />
+          </Route>
           <Route path="/device" element={<DevicePage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/meetings" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

@@ -169,3 +169,23 @@ body {
 .led-throb {
   animation: led-throb 2.5s ease-in-out infinite;
 }
+
+/* ─── Desktop app behaviour ─────────────────────────────────────────────────
+   Native apps keep the arrow cursor over controls and do not rubber-band
+   the whole window when scrolled past the edge. */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+button,
+a,
+select,
+label,
+[role="button"],
+[role="tab"],
+[role="combobox"],
+[role="option"],
+[role="checkbox"] {
+  cursor: default !important;
+}

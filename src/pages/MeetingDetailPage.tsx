@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import {
-  ChevronLeft,
   Play,
   Pause,
   Loader2,
@@ -31,7 +30,6 @@ type Tab = "transcript" | "summary" | "actions" | "decisions";
 
 export default function MeetingDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const { t, dark: dk } = useThemeStore();
   const {
     notes,
@@ -258,34 +256,13 @@ export default function MeetingDetailPage() {
   return (
     <div style={{ display: "flex", flex: 1, flexDirection: "column", overflow: "hidden" }}>
       {/* ─── Header Section ────────────────────────────────────────────── */}
-      <div style={{ padding: "20px 28px 0 28px" }}>
-        {/* Back link */}
-        <button
-          onClick={() => navigate("/meetings")}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            background: "none",
-            border: "none",
-            cursor: "pointer",
-            color: t.lk,
-            fontSize: 13,
-            fontWeight: 500,
-            padding: 0,
-            marginBottom: 12,
-          }}
-        >
-          <ChevronLeft size={16} />
-          Back
-        </button>
-
+      <div style={{ padding: "18px 28px 0 28px" }}>
         {/* Title + processing buttons row */}
         <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h1
               style={{
-                fontSize: 22,
+                fontSize: 20,
                 fontWeight: 700,
                 color: t.tx,
                 margin: 0,
@@ -521,34 +498,38 @@ export default function MeetingDetailPage() {
           </div>
         )}
 
-        {/* ─── Tab Bar ──────────────────────────────────────────────────── */}
-        <div
-          style={{
-            display: "flex",
-            gap: 0,
-            marginTop: 20,
-            borderBottom: `1px solid ${t.bd}`,
-          }}
-        >
-          {tabs.map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              style={{
-                background: "none",
-                border: "none",
-                borderBottom: activeTab === tab.key ? `2px solid ${t.ac}` : "2px solid transparent",
-                padding: "10px 18px",
-                fontSize: 13,
-                fontWeight: activeTab === tab.key ? 600 : 500,
-                color: activeTab === tab.key ? t.tx : t.tx2,
-                cursor: "pointer",
-                transition: "color 0.15s, border-color 0.15s",
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* ─── View switcher (segmented control) ────────────────────────── */}
+        <div style={{ display: "flex", justifyContent: "center", margin: "16px 0 10px" }}>
+          <div
+            role="group"
+            aria-label="View"
+            style={{ display: "flex", padding: 2, borderRadius: 7, background: t.bgA }}
+          >
+            {tabs.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  aria-pressed={active}
+                  onClick={() => setActiveTab(tab.key)}
+                  style={{
+                    height: 24,
+                    padding: "0 16px",
+                    border: "none",
+                    borderRadius: 5,
+                    fontSize: 13,
+                    fontWeight: active ? 600 : 400,
+                    color: t.tx,
+                    background: active ? t.bgC : "transparent",
+                    boxShadow: active ? t.sh : "none",
+                    cursor: "default",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

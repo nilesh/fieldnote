@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FieldNote — Device</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#B83312}a:hover{color:#9a2a0e}
+</style>
+</helmet>
+<div style="overflow-x: auto; background: #EFEEE9">
+<div style="min-width: 1080px; height: 800px; display: flex; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif; font-size: 13px; color: #1F282E; background: #EFEEE9">
+
+  <nav aria-label="Sidebar" style="width: 216px; flex-shrink: 0; box-sizing: border-box; background: #D9D7CE; border-right: 1px solid #C4C2B8; display: flex; flex-direction: column; padding: 0 10px 10px">
+    <div aria-hidden="true" style="height: 52px; display: flex; align-items: center; gap: 8px; padding-left: 8px; flex-shrink: 0">
+      <span style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; border: 0.5px solid rgba(0,0,0,0.12)"></span>
+      <span style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E; border: 0.5px solid rgba(0,0,0,0.12)"></span>
+      <span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840; border: 0.5px solid rgba(0,0,0,0.12)"></span>
+    </div>
+
+    <div style="font-size: 11px; font-weight: 600; color: #59646D; padding: 6px 8px 4px">Library</div>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; color: #1F282E; text-decoration: none">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B83312" stroke-width="2" stroke-linecap="round"><path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/></svg>
+      <span style="flex-grow: 1">All Meetings</span>
+      <span style="color: #414E58">24</span>
+    </a>
+    <a href="Main.dc.html" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; color: #1F282E; text-decoration: none">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B83312" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+      <span style="flex-grow: 1">Needs Transcript</span>
+      <span style="color: #414E58">3</span>
+    </a>
+
+    <div style="font-size: 11px; font-weight: 600; color: #59646D; padding: 18px 8px 4px">Devices</div>
+    <a href="Device.dc.html" aria-current="page" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; background: rgba(31,40,46,0.12); color: #1F282E; text-decoration: none; font-weight: 500">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B83312" stroke-width="2" stroke-linecap="round"><rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 6h2"/></svg>
+      <span style="flex-grow: 1">HiDock P1</span>
+      <span role="img" aria-label="Connected" style="width: 8px; height: 8px; border-radius: 50%; background: #2F6B3C"></span>
+    </a>
+  </nav>
+
+  <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column">
+
+    <header style="height: 52px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: #E4E3DC; border-bottom: 1px solid #C4C2B8">
+      <button aria-label="Hide sidebar" style="width: 32px; height: 28px; border: none; background: transparent; border-radius: 6px; color: #414E58; display: flex; align-items: center; justify-content: center; padding: 0">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
+      <div style="display: flex; flex-direction: column; margin-left: 4px; flex-grow: 1; min-width: 0">
+        <span style="font-size: 13px; font-weight: 700; line-height: 1.25">HiDock P1</span>
+        <span style="font-size: 11px; color: #414E58; line-height: 1.25">Connected · Firmware 1.4.7 · 141 recordings</span>
+      </div>
+      <button aria-label="Refresh file list" style="width: 32px; height: 28px; border: none; background: transparent; border-radius: 6px; color: #414E58; display: flex; align-items: center; justify-content: center; padding: 0">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4h-4"/></svg>
+      </button>
+      <button style="height: 28px; padding: 0 12px; border: none; border-radius: 6px; background: #B83312; color: #FFFFFF; font: inherit; font-weight: 600">Import 3 Selected</button>
+      <label style="display: flex; align-items: center; gap: 6px; width: 200px; height: 28px; box-sizing: border-box; padding: 0 8px; margin-left: 8px; border-radius: 6px; background: #F4F3EF; border: 1px solid #C4C2B8; color: #414E58">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
+        <input type="search" placeholder="Search" aria-label="Search recordings on device" style="border: none; background: transparent; outline: none; font: inherit; color: #1F282E; width: 100%; min-width: 0">
+      </label>
+    </header>
+
+    <!-- Full-width table of recordings on the device -->
+    <main style="flex-grow: 1; min-height: 0; overflow: hidden">
+      <table style="width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums">
+        <thead>
+          <tr style="height: 28px; background: #E8E6DF; border-bottom: 1px solid #C4C2B8; color: #414E58; font-size: 11px; text-align: left">
+            <th scope="col" style="width: 40px; padding: 0 0 0 16px; font-weight: 600"><input type="checkbox" aria-label="Select all"></th>
+            <th scope="col" style="padding: 0 8px; font-weight: 600">Name</th>
+            <th scope="col" aria-sort="descending" style="width: 190px; padding: 0 8px; font-weight: 600; color: #1F282E">Recorded ↓</th>
+            <th scope="col" style="width: 100px; padding: 0 8px; font-weight: 600; text-align: right">Duration</th>
+            <th scope="col" style="width: 100px; padding: 0 8px; font-weight: 600; text-align: right">Size</th>
+            <th scope="col" style="width: 150px; padding: 0 16px 0 24px; font-weight: 600">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="height: 28px; background: #F2DDD6">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" checked aria-label="Select 2026Nov28-114320-Rec60.wav"></td>
+            <td style="padding: 0 8px; font-weight: 500">2026Nov28-114320-Rec60.wav</td>
+            <td style="padding: 0 8px">28 Nov 2026, 11:43</td>
+            <td style="padding: 0 8px; text-align: right">32:08</td>
+            <td style="padding: 0 8px; text-align: right">23.1 MB</td>
+            <td style="padding: 0 16px 0 24px; color: #414E58">On device</td>
+          </tr>
+          <tr style="height: 28px; background: #F2DDD6">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" checked aria-label="Select 2026Nov27-210600-Rec59.wav"></td>
+            <td style="padding: 0 8px; font-weight: 500">2026Nov27-210600-Rec59.wav</td>
+            <td style="padding: 0 8px">27 Nov 2026, 21:06</td>
+            <td style="padding: 0 8px; text-align: right">54:12</td>
+            <td style="padding: 0 8px; text-align: right">39.0 MB</td>
+            <td style="padding: 0 16px 0 24px; color: #414E58">On device</td>
+          </tr>
+          <tr style="height: 28px; background: #F2DDD6">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" checked aria-label="Select 2026Nov18-170950-Rec58.wav"></td>
+            <td style="padding: 0 8px; font-weight: 500">2026Nov18-170950-Rec58.wav</td>
+            <td style="padding: 0 8px">18 Nov 2026, 17:09</td>
+            <td style="padding: 0 8px; text-align: right">12:40</td>
+            <td style="padding: 0 8px; text-align: right">9.1 MB</td>
+            <td style="padding: 0 16px 0 24px; color: #414E58">On device</td>
+          </tr>
+          <tr style="height: 28px; background: #E8E6DF">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" aria-label="Select 2025Nov03-132512-Rec65.hda"></td>
+            <td style="padding: 0 8px">2025Nov03-132512-Rec65.hda</td>
+            <td style="padding: 0 8px">3 Nov 2025, 13:25</td>
+            <td style="padding: 0 8px; text-align: right">0:18</td>
+            <td style="padding: 0 8px; text-align: right">212 KB</td>
+            <td style="padding: 0 16px 0 24px; color: #414E58">On device</td>
+          </tr>
+          <tr style="height: 28px">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" aria-label="Select 2025Sep10-140630-Rec19.hda"></td>
+            <td style="padding: 0 8px">2025Sep10-140630-Rec19.hda</td>
+            <td style="padding: 0 8px">10 Sep 2025, 14:06</td>
+            <td style="padding: 0 8px; text-align: right">10:14</td>
+            <td style="padding: 0 8px; text-align: right">7.0 MB</td>
+            <td style="padding: 0 16px 0 24px; color: #2F6B3C; font-weight: 500">Imported</td>
+          </tr>
+          <tr style="height: 28px; background: #E8E6DF">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" aria-label="Select 2025Sep04-174547-Rec13.hda"></td>
+            <td style="padding: 0 8px">2025Sep04-174547-Rec13.hda</td>
+            <td style="padding: 0 8px">4 Sep 2025, 17:45</td>
+            <td style="padding: 0 8px; text-align: right">1:11</td>
+            <td style="padding: 0 8px; text-align: right">834 KB</td>
+            <td style="padding: 0 16px 0 24px; color: #2F6B3C; font-weight: 500">Imported</td>
+          </tr>
+          <tr style="height: 28px">
+            <td style="padding: 0 0 0 16px"><input type="checkbox" aria-label="Select 2025Sep04-113813-Rec12.hda"></td>
+            <td style="padding: 0 8px">2025Sep04-113813-Rec12.hda</td>
+            <td style="padding: 0 8px">4 Sep 2025, 11:38</td>
+            <td style="padding: 0 8px; text-align: right">21:34</td>
+            <td style="padding: 0 8px; text-align: right">14.8 MB</td>
+            <td style="padding: 0 16px 0 24px; color: #414E58">On device</td>
+          </tr>
+        </tbody>
+      </table>
+    </main>
+
+    <footer style="height: 24px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px; background: #E4E3DC; border-top: 1px solid #C4C2B8; font-size: 11px; color: #414E58">
+      <span style="flex-grow: 1">3 of 141 selected · 71.2 MB</span>
+      <span>Transcription: Local Whisper Base</span>
+      <span>Summaries: Claude (local login)</span>
+    </footer>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

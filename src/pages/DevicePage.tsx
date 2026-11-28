@@ -3,12 +3,15 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Usb, RefreshCw, Download, CheckCircle2, AlertCircle,
-  Plug, ArrowUp, ArrowDown, FileText, Trash2,
+  Plug, ArrowUp, ArrowDown, FileText,
 } from "lucide-react";
 import { useNotesStore } from "@/stores/notesStore";
 import { useThemeStore } from "@/stores/themeStore";
 import { getNoteBySignature } from "@/lib/db";
 import { formatDuration, cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { ToolbarTitle, ToolbarActions, StatusText } from "@/components/Toolbar";
+import { deviceLabel } from "@/components/Layout";
 import type { NoteState } from "@/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -212,11 +215,9 @@ export default function DevicePage() {
   const newCount = files.filter((f) => !f.alreadyImported).length;
   const connected = deviceInfo !== null;
 
-  // Storage estimate
-  const totalUsedBytes = files.reduce((sum, f) => sum + f.size, 0);
-  const totalCapacityMB = 512;
-  const usedMB = totalUsedBytes / (1024 * 1024);
-  const storagePercent = Math.min((usedMB / totalCapacityMB) * 100, 100);
+  const selectedBytes = files
+    .filter((f) => selected.has(f.name))
+    .reduce((sum, f) => sum + f.size, 0);
 
   const SortIcon = ({ col }: { col: SortKey }) => {
     if (sortKey !== col) return null;
@@ -226,28 +227,55 @@ export default function DevicePage() {
   };
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden" style={{ color: t.tx }}>
-      {/* Page header */}
-      <div className="flex items-center gap-3 px-6 py-5">
-        <h1 className="text-xl font-semibold" style={{ color: t.tx }}>Device Manager</h1>
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden" style={{ color: t.tx, background: t.cCt }}>
+      <ToolbarTitle
+        title={connected ? deviceLabel(deviceInfo.model) : "HiDock"}
+        subtitle={
+          connected
+            ? `Connected \u00b7 Firmware ${deviceInfo.versionCode} \u00b7 ${files.length} recording${files.length !== 1 ? "s" : ""}`
+            : scanning
+              ? "Connecting\u2026"
+              : "Not connected"
+        }
+      />
+      <ToolbarActions>
         {connected && (
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-8"
+            aria-label="Refresh file list"
+            title="Refresh file list"
             onClick={handleRefresh}
             disabled={scanning}
-            className="ml-auto flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-40"
-            style={{ color: t.ac, background: t.acL }}
-            title="Refresh"
+            style={{ color: t.tx2 }}
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", scanning && "animate-spin")} />
-            Refresh
-          </button>
+            <RefreshCw className={cn(scanning && "animate-spin")} />
+          </Button>
         )}
-      </div>
+        {selectedCount > 0 && (
+          <Button
+            size="sm"
+            className="h-7 text-[13px] font-semibold"
+            onClick={handleImport}
+            disabled={importing}
+          >
+            {importing ? "Importing\u2026" : `Import ${selectedCount} Selected`}
+          </Button>
+        )}
+      </ToolbarActions>
+      <StatusText>
+        {!connected
+          ? "No device connected"
+          : selectedCount > 0
+            ? `${selectedCount} of ${files.length} selected \u00b7 ${(selectedBytes / (1024 * 1024)).toFixed(1)} MB`
+            : `${files.length} recording${files.length !== 1 ? "s" : ""} \u00b7 ${newCount} new`}
+      </StatusText>
 
       {/* Error banner */}
       {error && (
         <div
-          className="mx-6 mb-4 flex items-start gap-3 rounded-xl px-4 py-3"
+          className="mx-6 mb-4 mt-3 flex items-start gap-3 rounded-xl px-4 py-3"
           style={{ background: t.errL, border: `1px solid ${t.err}30` }}
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: t.err }} />
@@ -298,96 +326,13 @@ export default function DevicePage() {
 
       {/* Connected view */}
       {connected && (
-        <div className="flex flex-1 flex-col overflow-hidden px-6 pb-6 gap-4">
-          {/* Device status card */}
-          <div
-            className="flex items-center gap-4 p-4"
-            style={{
-              background: t.bgC,
-              border: `1px solid ${t.bd}`,
-              borderRadius: 14,
-              boxShadow: t.sh,
-            }}
-          >
-            <div
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full"
-              style={{ background: t.okL }}
-            >
-              <Usb className="h-5 w-5" style={{ color: t.ok }} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="text-sm font-semibold" style={{ color: t.tx }}>
-                  HiDock P1 Device
-                </p>
-                <span
-                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
-                  style={{ background: t.okL, color: t.ok }}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: t.ok }} />
-                  Connected
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs" style={{ color: t.tx2 }}>
-                SN: {deviceInfo.sn} &middot; FW {deviceInfo.versionCode}
-              </p>
-              {/* Storage bar */}
-              <div className="mt-2 flex items-center gap-3">
-                <div
-                  className="h-2 flex-1 overflow-hidden rounded-full"
-                  style={{ background: t.bgA }}
-                >
-                  <div
-                    className={`h-full rounded-full transition-all ${storagePercent > 90 ? "" : "gradient-storage"}`}
-                    style={{
-                      width: `${storagePercent}%`,
-                      ...(storagePercent > 90 ? { background: t.err } : {}),
-                    }}
-                  />
-                </div>
-                <span className="shrink-0 text-xs tabular-nums" style={{ color: t.tx2 }}>
-                  {usedMB.toFixed(1)} MB / {totalCapacityMB} MB
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Bulk action bar */}
-          {selectedCount > 0 && (
-            <div
-              className="flex items-center gap-3 px-4 py-2.5"
-              style={{
-                background: t.acL,
-                borderRadius: 10,
-                border: `1px solid ${t.ac}20`,
-              }}
-            >
-              <span className="text-sm font-medium" style={{ color: t.ac }}>
-                {selectedCount} selected
-              </span>
-              <div className="ml-auto flex items-center gap-2">
-                <button
-                  onClick={handleImport}
-                  disabled={importing}
-                  className="btn-gradient flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {importing ? "Transferring..." : "Transfer"}
-                </button>
-                <button
-                  className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors"
-                  style={{ color: t.err, background: t.errL }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </button>
-              </div>
-            </div>
-          )}
-
+        <div className="flex flex-1 flex-col overflow-hidden">
           {/* Selection bar */}
           {files.length > 0 && (
-            <div className="flex items-center gap-3">
+            <div
+              className="flex items-center gap-3 px-4 py-1"
+              style={{ background: t.cLs, borderBottom: `1px solid ${t.cLn}` }}
+            >
               <span className="text-sm" style={{ color: t.tx2 }}>
                 {files.length} recording{files.length !== 1 ? "s" : ""} &middot; {newCount} new
               </span>
@@ -413,15 +358,7 @@ export default function DevicePage() {
           )}
 
           {/* File table */}
-          <div
-            className="flex-1 overflow-hidden flex flex-col"
-            style={{
-              background: t.bgC,
-              border: `1px solid ${t.bd}`,
-              borderRadius: 14,
-              boxShadow: t.sh,
-            }}
-          >
+          <div className="flex flex-1 flex-col overflow-hidden">
             {scanning ? (
               <div className="flex flex-1 items-center justify-center">
                 <RefreshCw className="h-5 w-5 animate-spin" style={{ color: t.ac }} />
@@ -435,10 +372,10 @@ export default function DevicePage() {
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0" style={{ background: t.bgC }}>
+                <table className="w-full text-[13px]">
+                  <thead className="sticky top-0" style={{ background: t.cLs }}>
                     <tr style={{ borderBottom: `1px solid ${t.bd}` }}>
-                      <th className="w-10 px-4 py-3 text-left">
+                      <th className="w-10 px-4 py-1.5 text-left">
                         <input
                           type="checkbox"
                           checked={selectedCount === files.length && files.length > 0}
@@ -447,15 +384,15 @@ export default function DevicePage() {
                         />
                       </th>
                       {([
-                        { key: "name" as SortKey, label: "FILE NAME" },
-                        { key: "size" as SortKey, label: "SIZE" },
-                        { key: "recordedAt" as SortKey, label: "DATE" },
-                        { key: "durationMs" as SortKey, label: "DURATION" },
+                        { key: "name" as SortKey, label: "Name" },
+                        { key: "size" as SortKey, label: "Size" },
+                        { key: "recordedAt" as SortKey, label: "Recorded" },
+                        { key: "durationMs" as SortKey, label: "Duration" },
                       ]).map(({ key, label }) => (
-                        <th key={key} className="py-3 pr-4 text-left">
+                        <th key={key} className="py-1.5 pr-4 text-left">
                           <button
                             onClick={() => toggleSort(key)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold"
                             style={{ color: t.txM }}
                           >
                             {label}
@@ -464,10 +401,10 @@ export default function DevicePage() {
                         </th>
                       ))}
                       <th
-                        className="py-3 pr-4 text-left text-xs font-semibold uppercase tracking-wider"
+                        className="py-1.5 pr-4 text-left text-[11px] font-semibold"
                         style={{ color: t.txM }}
                       >
-                        STATUS
+                        Status
                       </th>
                     </tr>
                   </thead>
@@ -495,7 +432,7 @@ export default function DevicePage() {
                             e.currentTarget.style.background = isSelected ? t.acL : "transparent";
                           }}
                         >
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-1.5">
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -505,7 +442,7 @@ export default function DevicePage() {
                               style={{ accentColor: t.ac }}
                             />
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="py-1.5 pr-4">
                             <div className="flex items-center gap-2">
                               <FileText className="h-4 w-4 shrink-0" style={{ color: t.txM }} />
                               <span className="font-mono text-xs" style={{ color: t.tx }}>
@@ -513,18 +450,18 @@ export default function DevicePage() {
                               </span>
                             </div>
                           </td>
-                          <td className="py-3 pr-4 tabular-nums text-xs" style={{ color: t.tx2 }}>
+                          <td className="py-1.5 pr-4 tabular-nums text-xs" style={{ color: t.tx2 }}>
                             {file.size ? formatFileSize(file.size) : "\u2014"}
                           </td>
-                          <td className="py-3 pr-4 text-xs" style={{ color: t.tx2 }}>
+                          <td className="py-1.5 pr-4 text-xs" style={{ color: t.tx2 }}>
                             {new Date(file.recordedAt).toLocaleDateString("en-GB", {
                               day: "numeric", month: "short", year: "numeric",
                             })}
                           </td>
-                          <td className="py-3 pr-4 tabular-nums text-xs" style={{ color: t.tx2 }}>
+                          <td className="py-1.5 pr-4 tabular-nums text-xs" style={{ color: t.tx2 }}>
                             {file.durationMs ? formatDuration(file.durationMs) : "\u2014"}
                           </td>
-                          <td className="py-3 pr-4">
+                          <td className="py-1.5 pr-4">
                             {isImporting ? (
                               <span
                                 className="inline-flex items-center gap-1.5 text-xs font-medium"

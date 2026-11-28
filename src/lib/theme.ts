@@ -11,6 +11,8 @@ export interface Theme {
   tan: string; tanL: string;
   ok: string; okL: string; warn: string; warnL: string; err: string; errL: string;
   sh: string; shL: string;
+  // Window chrome: sidebar, toolbar/status bar, list pane, content pane, hairline
+  cSb: string; cTb: string; cLs: string; cCt: string; cLn: string;
 }
 
 export const lightTheme: Theme = {
@@ -26,6 +28,7 @@ export const lightTheme: Theme = {
   err: "#b83a3a",      errL: "#fce4e4",
   sh: "0 1px 3px rgba(31,40,46,0.06),0 1px 2px rgba(31,40,46,0.04)",
   shL: "0 4px 12px rgba(31,40,46,0.10)",
+  cSb: "#D9D7CE", cTb: "#E4E3DC", cLs: "#E8E6DF", cCt: "#EFEEE9", cLn: "#C4C2B8",
 };
 
 export const darkTheme: Theme = {
@@ -41,6 +44,7 @@ export const darkTheme: Theme = {
   err: "#e06060",      errL: "#3a1e1e",
   sh: "0 1px 3px rgba(0,0,0,0.4),0 0 0 1px rgba(255,255,255,0.03)",
   shL: "0 8px 24px rgba(0,0,0,0.5),0 0 0 1px rgba(255,255,255,0.03)",
+  cSb: "#171e23", cTb: "#1F282E", cLs: "#232c33", cCt: "#283038", cLn: "#354049",
 };
 
 export const VOICE_COLORS = [

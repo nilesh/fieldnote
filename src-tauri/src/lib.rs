@@ -1,9 +1,34 @@
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod commands;
 mod db;
 pub mod local_ai;
 pub mod usb;
+
+const SETTINGS_MENU_ID: &str = "settings";
+const SETTINGS_WINDOW_LABEL: &str = "settings";
+
+/// Show the Settings window, creating it the first time. It loads the same
+/// frontend bundle, which renders the settings view for this window label.
+fn open_settings_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
+        let _ = window.set_focus();
+        return;
+    }
+    let result = WebviewWindowBuilder::new(
+        app,
+        SETTINGS_WINDOW_LABEL,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("Settings")
+    .inner_size(760.0, 560.0)
+    .resizable(false)
+    .build();
+    if let Err(e) = result {
+        eprintln!("Failed to open Settings window: {e}");
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -36,6 +61,22 @@ pub fn run() {
             std::fs::create_dir_all(&app_data_dir).ok();
             std::fs::create_dir_all(app_data_dir.join("recordings")).ok();
             std::fs::create_dir_all(app_data_dir.join("transcripts")).ok();
+
+            // App menu: add "Settings…" (Command-comma), which opens its own window
+            let handle = app.handle();
+            let settings_item =
+                MenuItem::with_id(handle, SETTINGS_MENU_ID, "Settings…", true, Some("CmdOrCtrl+,"))?;
+            let menu = Menu::default(handle)?;
+            if let Some(app_menu) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+                app_menu.insert(&PredefinedMenuItem::separator(handle)?, 1)?;
+                app_menu.insert(&settings_item, 2)?;
+            }
+            app.set_menu(menu)?;
+            app.on_menu_event(|app, event| {
+                if event.id() == SETTINGS_MENU_ID {
+                    open_settings_window(app);
+                }
+            });
 
             // Start USB device presence watcher
             commands::start_usb_watcher(app.handle().clone());

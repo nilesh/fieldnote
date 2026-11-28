@@ -2,9 +2,10 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for Dock Notes",
-  "windows": ["main"],
+  "windows": ["main", "settings"],
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
     "http:default",
     "http:allow-fetch",
     "http:allow-fetch-send",

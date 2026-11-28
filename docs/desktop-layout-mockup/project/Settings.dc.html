@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FieldNote — Settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#B83312}a:hover{color:#9a2a0e}
+</style>
+</helmet>
+<div style="width: 760px; height: 560px; box-sizing: border-box; display: flex; flex-direction: column; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif; font-size: 13px; color: #1F282E; background: #EFEEE9">
+
+  <!-- Title bar with preference tabs: a separate window opened with Command-comma -->
+  <header style="flex-shrink: 0; background: #E4E3DC; border-bottom: 1px solid #C4C2B8; display: flex; flex-direction: column">
+    <div style="height: 32px; display: flex; align-items: center; padding: 0 14px">
+      <div aria-hidden="true" style="display: flex; gap: 8px; width: 80px">
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; border: 0.5px solid rgba(0,0,0,0.12)"></span>
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E; border: 0.5px solid rgba(0,0,0,0.12)"></span>
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840; border: 0.5px solid rgba(0,0,0,0.12)"></span>
+      </div>
+      <div style="flex-grow: 1; text-align: center; font-weight: 700">AI Models</div>
+      <div style="width: 80px"></div>
+    </div>
+    <div role="tablist" aria-label="Settings sections" style="display: flex; justify-content: center; gap: 4px; padding: 2px 0 8px">
+      <button role="tab" aria-selected="false" style="width: 84px; height: 52px; border: none; border-radius: 6px; background: transparent; color: #414E58; font: inherit; font-size: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+        General
+      </button>
+      <button role="tab" aria-selected="true" style="width: 84px; height: 52px; border: none; border-radius: 6px; background: rgba(31,40,46,0.10); color: #B83312; font: inherit; font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 4l1.8 4.7 4.7 1.8-4.7 1.8L12 17l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z"/></svg>
+        AI Models
+      </button>
+      <button role="tab" aria-selected="false" style="width: 84px; height: 52px; border: none; border-radius: 6px; background: transparent; color: #414E58; font: inherit; font-size: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l1.5 1.5"/></svg>
+        API Keys
+      </button>
+      <button role="tab" aria-selected="false" style="width: 84px; height: 52px; border: none; border-radius: 6px; background: transparent; color: #414E58; font: inherit; font-size: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 6h2"/></svg>
+        Device
+      </button>
+    </div>
+  </header>
+
+  <!-- Form: right-aligned labels, native pop-up buttons and checkboxes; changes apply immediately, no Save button -->
+  <main style="flex-grow: 1; padding: 28px 40px; display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 12px; row-gap: 10px; align-content: start; align-items: center">
+
+    <label for="s-transcription" style="text-align: right">Transcription:</label>
+    <select id="s-transcription" style="width: 260px; height: 24px; font: inherit; color: #1F282E; border: 1px solid #B9B7AD; border-radius: 6px; background: #FBFAF8; padding: 0 6px">
+      <option>Local Whisper Base</option>
+      <option>Local Whisper Small</option>
+      <option>Local Whisper Turbo</option>
+      <option>Whisper 1 (OpenAI)</option>
+    </select>
+    <span></span>
+    <span style="font-size: 11px; color: #414E58; margin-top: -4px">Runs on this Mac. No API key needed.</span>
+
+    <label for="s-language" style="text-align: right">Language:</label>
+    <select id="s-language" style="width: 260px; height: 24px; font: inherit; color: #1F282E; border: 1px solid #B9B7AD; border-radius: 6px; background: #FBFAF8; padding: 0 6px">
+      <option>English</option>
+      <option>Hindi</option>
+      <option>Spanish</option>
+      <option>Auto-detect</option>
+    </select>
+
+    <div style="grid-column: 1 / -1; height: 1px; background: #D3D1C8; margin: 10px 0"></div>
+
+    <label for="s-provider" style="text-align: right">Summary provider:</label>
+    <select id="s-provider" style="width: 260px; height: 24px; font: inherit; color: #1F282E; border: 1px solid #B9B7AD; border-radius: 6px; background: #FBFAF8; padding: 0 6px">
+      <option>Claude (local login)</option>
+      <option>Anthropic</option>
+      <option>OpenAI</option>
+      <option>xAI (Grok)</option>
+      <option>Moonshot (Kimi)</option>
+    </select>
+
+    <label for="s-model" style="text-align: right">Summary model:</label>
+    <select id="s-model" style="width: 260px; height: 24px; font: inherit; color: #1F282E; border: 1px solid #B9B7AD; border-radius: 6px; background: #FBFAF8; padding: 0 6px">
+      <option>Claude Sonnet 5.5</option>
+      <option>Claude Opus 5.5</option>
+      <option>Claude Haiku 5.5</option>
+    </select>
+    <span></span>
+    <span style="font-size: 11px; color: #414E58; margin-top: -4px">Uses the Claude login already on this Mac.</span>
+
+    <div style="grid-column: 1 / -1; height: 1px; background: #D3D1C8; margin: 10px 0"></div>
+
+    <span style="text-align: right">After import:</span>
+    <label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked> Transcribe automatically</label>
+    <span></span>
+    <label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked> Summarize after transcription</label>
+    <span></span>
+    <label style="display: flex; align-items: center; gap: 6px"><input type="checkbox"> Detect speakers</label>
+
+    <span></span>
+    <button style="justify-self: start; margin-top: 12px; height: 24px; padding: 0 12px; font: inherit; color: #1F282E; border: 1px solid #B9B7AD; border-radius: 6px; background: #FBFAF8">Edit Summary Prompt…</button>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":560}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,252 +1,211 @@
-import { Outlet, NavLink, useNavigate } from "react-router-dom";
-import { Home, Mic, HardDrive, Settings, Search, Sun, Moon, Usb } from "lucide-react";
+import { useState } from "react";
+import { Outlet, Link, useLocation } from "react-router-dom";
+import { AudioLines, Clock, Download, PanelLeft, Search, Smartphone } from "lucide-react";
 import { useThemeStore } from "@/stores/themeStore";
 import { useDeviceStore } from "@/stores/deviceStore";
+import { useNotesStore } from "@/stores/notesStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { getProvider, TRANSCRIPTION_MODELS } from "@/lib/models";
+import { Button } from "@/components/ui/button";
+import { ToolbarContext } from "@/components/Toolbar";
 
-const nav = [
-  { to: "/meetings", icon: Home, label: "Meetings" },
-  { to: "/device", icon: HardDrive, label: "Device" },
-  { to: "/settings", icon: Settings, label: "Settings" },
-];
+// Height of the toolbar, which doubles as the window's title bar.
+const TOOLBAR_HEIGHT = 52;
+// Room the macOS window controls need when the sidebar is hidden.
+const WINDOW_CONTROLS_WIDTH = 78;
+
+export function deviceLabel(model: string | null): string {
+  switch (model) {
+    case "hidock-p1": return "HiDock P1";
+    case "hidock-p1:mini": return "HiDock P1 Mini";
+    case "hidock-h1": return "HiDock H1";
+    case "hidock-h1e": return "HiDock H1E";
+    default: return "HiDock";
+  }
+}
+
+function SidebarLink({
+  to,
+  active,
+  icon: Icon,
+  label,
+  trailing,
+}: {
+  to: string;
+  active: boolean;
+  icon: React.ElementType;
+  label: string;
+  trailing?: React.ReactNode;
+}) {
+  const { t, dark } = useThemeStore();
+  return (
+    <Link
+      to={to}
+      aria-current={active ? "page" : undefined}
+      className="flex h-7 items-center gap-2 rounded-md px-2 text-[13px] no-underline"
+      style={{
+        color: t.tx,
+        fontWeight: active ? 500 : 400,
+        background: active ? (dark ? "rgba(255,255,255,0.10)" : "rgba(31,40,46,0.12)") : "transparent",
+      }}
+    >
+      <Icon size={16} style={{ color: t.ac, flexShrink: 0 }} />
+      <span className="flex-1 truncate">{label}</span>
+      {trailing}
+    </Link>
+  );
+}
+
+function SidebarHeading({ children }: { children: React.ReactNode }) {
+  const t = useThemeStore((s) => s.t);
+  return (
+    <div className="px-2 pb-1 text-[11px] font-semibold" style={{ color: t.tx2 }}>
+      {children}
+    </div>
+  );
+}
 
 export default function Layout() {
-  const { t, dark, toggle } = useThemeStore();
+  const { t } = useThemeStore();
   const deviceConnected = useDeviceStore((s) => s.connected);
   const deviceModel = useDeviceStore((s) => s.model);
-  const navigate = useNavigate();
+  const notes = useNotesStore((s) => s.notes);
+  const settings = useSettingsStore((s) => s.settings);
+  const location = useLocation();
 
-  // Gradient backgrounds inspired by MP020 reference images
-  const sidebarBg = dark
-    ? "linear-gradient(180deg, #141a1f 0%, #1a2028 60%, #1d242c 100%)"
-    : "linear-gradient(180deg, #E4E3DC 0%, #ddd8cc 50%, #d8d2c4 100%)";
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [titleEl, setTitleEl] = useState<HTMLElement | null>(null);
+  const [actionsEl, setActionsEl] = useState<HTMLElement | null>(null);
+  const [statusEl, setStatusEl] = useState<HTMLElement | null>(null);
 
-  const mainBg = dark
-    ? "linear-gradient(170deg, #1F282E 0%, #232d34 50%, #262f36 100%)"
-    : "linear-gradient(170deg, #DAD8CF 0%, #d7d4ca 50%, #d4d0c4 100%)";
+  const onMeetings = location.pathname.startsWith("/meetings");
+  const needsTranscriptFilter =
+    new URLSearchParams(location.search).get("filter") === "needs-transcript";
+  const needsTranscriptCount = notes.filter((n) => n.state === "imported").length;
+
+  const transcriptionLabel =
+    TRANSCRIPTION_MODELS.find((m) => m.value === settings.transcriptionModel)?.label ??
+    settings.transcriptionModel;
+  const summaryLabel = getProvider(settings.defaultSummaryProvider).label;
+
+  const hairline = `1px solid ${t.cLn}`;
 
   return (
-    <div style={{ display: "flex", height: "100vh", overflow: "hidden", background: t.bg }}>
-      {/* Sidebar */}
-      <aside
-        style={{
-          width: 230,
-          minWidth: 230,
-          display: "flex",
-          flexDirection: "column",
-          background: sidebarBg,
-          borderRight: `1px solid ${dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)"}`,
-          padding: "16px 12px 12px",
-          userSelect: "none",
-        }}
+    <ToolbarContext.Provider value={{ titleEl, actionsEl, statusEl }}>
+      <div
+        className="flex h-screen select-none overflow-hidden text-[13px]"
+        style={{ background: t.cCt, color: t.tx }}
       >
-        {/* Logo + branding */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 8px", marginBottom: 20 }}>
-          <div
+        {/* Sidebar: runs to the top of the window, under the window controls */}
+        {sidebarOpen && (
+          <nav
+            aria-label="Sidebar"
+            className="flex w-[216px] shrink-0 flex-col px-2.5 pb-2.5"
+            style={{ background: t.cSb, borderRight: hairline }}
+          >
+            <div data-tauri-drag-region className="shrink-0" style={{ height: TOOLBAR_HEIGHT }} />
+
+            <SidebarHeading>Library</SidebarHeading>
+            <SidebarLink
+              to="/meetings"
+              active={onMeetings && !needsTranscriptFilter}
+              icon={AudioLines}
+              label="All Meetings"
+              trailing={<span style={{ color: t.tx2 }}>{notes.length}</span>}
+            />
+            <SidebarLink
+              to="/meetings?filter=needs-transcript"
+              active={onMeetings && needsTranscriptFilter}
+              icon={Clock}
+              label="Needs Transcript"
+              trailing={<span style={{ color: t.tx2 }}>{needsTranscriptCount}</span>}
+            />
+
+            <div className="h-4" />
+            <SidebarHeading>Devices</SidebarHeading>
+            <SidebarLink
+              to="/device"
+              active={location.pathname.startsWith("/device")}
+              icon={Smartphone}
+              label={deviceConnected ? deviceLabel(deviceModel) : "No Device"}
+              trailing={
+                <span
+                  role="img"
+                  aria-label={deviceConnected ? "Connected" : "Not connected"}
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: deviceConnected ? t.ok : t.txM }}
+                />
+              }
+            />
+          </nav>
+        )}
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Toolbar: also the title bar, so empty areas drag the window */}
+          <header
+            data-tauri-drag-region
+            className="flex shrink-0 items-center gap-1.5 pr-3"
             style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: dark
-                ? "linear-gradient(135deg, #FF4E20 0%, #ff6a3d 100%)"
-                : "linear-gradient(135deg, #B83312 0%, #d63b15 100%)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-              boxShadow: dark
-                ? "0 2px 8px rgba(255,78,32,0.3)"
-                : "0 2px 8px rgba(184,51,18,0.25)",
+              height: TOOLBAR_HEIGHT,
+              paddingLeft: sidebarOpen ? 8 : WINDOW_CONTROLS_WIDTH,
+              background: t.cTb,
+              borderBottom: hairline,
             }}
           >
-            <Mic size={17} color="#ffffff" />
-          </div>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: t.txSA, lineHeight: 1.2 }}>FieldNote</div>
-            <div style={{ fontSize: 10, color: t.txS, lineHeight: 1.3, opacity: 0.8 }}>Hidock P1 Edition</div>
-          </div>
-        </div>
-
-        {/* Search bar */}
-        <button
-          onClick={() => window.dispatchEvent(new CustomEvent("open-search"))}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            width: "100%",
-            padding: "7px 10px",
-            borderRadius: 6,
-            border: "none",
-            background: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)",
-            color: t.txS,
-            fontSize: 13,
-            cursor: "pointer",
-            marginBottom: 16,
-            transition: "background 0.15s",
-          }}
-          onMouseEnter={(e) => {
-            (e.currentTarget as HTMLButtonElement).style.background = dark
-              ? "rgba(255,255,255,0.1)"
-              : "rgba(0,0,0,0.09)";
-          }}
-          onMouseLeave={(e) => {
-            (e.currentTarget as HTMLButtonElement).style.background = dark
-              ? "rgba(255,255,255,0.06)"
-              : "rgba(0,0,0,0.05)";
-          }}
-        >
-          <Search size={14} />
-          <span style={{ flex: 1, textAlign: "left" }}>Search</span>
-          <span style={{ fontSize: 11, opacity: 0.6 }}>{"\u2318"}K</span>
-        </button>
-
-        {/* Navigation */}
-        <nav style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          {nav.map(({ to, icon: Icon, label }) => (
-            <NavLink
-              key={to}
-              to={to}
-              style={({ isActive }) => ({
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                padding: "8px 10px",
-                borderRadius: 6,
-                fontSize: 14,
-                fontWeight: isActive ? 600 : 400,
-                textDecoration: "none",
-                color: isActive ? t.txSA : t.txS,
-                background: isActive
-                  ? dark
-                    ? "rgba(255,255,255,0.1)"
-                    : "rgba(0,0,0,0.07)"
-                  : "transparent",
-                transition: "background 0.15s, color 0.15s",
-              })}
-              onMouseEnter={(e) => {
-                const el = e.currentTarget as HTMLAnchorElement;
-                if (!el.classList.contains("active")) {
-                  el.style.background = dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)";
-                }
-              }}
-              onMouseLeave={(e) => {
-                const el = e.currentTarget as HTMLAnchorElement;
-                if (!el.classList.contains("active")) {
-                  el.style.background = "transparent";
-                }
-              }}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-8"
+              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              onClick={() => setSidebarOpen((v) => !v)}
+              style={{ color: t.tx2 }}
             >
-              <Icon size={18} />
-              <span>{label}</span>
-            </NavLink>
-          ))}
-        </nav>
+              <PanelLeft />
+            </Button>
+            <div
+              ref={setTitleEl}
+              className="pointer-events-none ml-1 flex min-w-0 flex-1 flex-col"
+              style={{ color: t.tx }}
+            />
+            <div ref={setActionsEl} className="flex items-center gap-1.5" />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-8"
+              aria-label="Import recordings"
+              title="Import recordings"
+              onClick={() => window.dispatchEvent(new CustomEvent("open-import"))}
+              style={{ color: t.tx2 }}
+            >
+              <Download />
+            </Button>
+            <Button
+              variant="outline"
+              className="ml-1.5 h-7 w-[200px] justify-start gap-1.5 px-2 text-[13px] font-normal"
+              onClick={() => window.dispatchEvent(new CustomEvent("open-search"))}
+              style={{ color: t.tx2, background: t.bgI, borderColor: t.cLn }}
+            >
+              <Search />
+              <span className="flex-1 text-left">Search</span>
+              <span className="text-[11px]">{"⌘"}K</span>
+            </Button>
+          </header>
 
-        {/* Spacer */}
-        <div style={{ flex: 1 }} />
+          <div className="flex min-h-0 flex-1">
+            <Outlet />
+          </div>
 
-        {/* Device status */}
-        <button
-          onClick={() => navigate("/device")}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "8px 10px",
-            borderRadius: 6,
-            fontSize: 13,
-            color: t.txS,
-            background: "transparent",
-            border: "none",
-            cursor: "pointer",
-            width: "100%",
-            textAlign: "left",
-            fontFamily: "inherit",
-            transition: "background 0.15s",
-          }}
-          onMouseEnter={(e) => {
-            (e.currentTarget as HTMLButtonElement).style.background = dark
-              ? "rgba(255,255,255,0.06)"
-              : "rgba(0,0,0,0.04)";
-          }}
-          onMouseLeave={(e) => {
-            (e.currentTarget as HTMLButtonElement).style.background = "transparent";
-          }}
-        >
-          <div
-            className={deviceConnected ? "led-throb" : ""}
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
-              background: deviceConnected ? "#22874a" : dark ? "#555" : "#aaa",
-              flexShrink: 0,
-              transition: "background 0.3s",
-            }}
-          />
-          <span style={{ flex: 1 }}>
-            {deviceConnected
-              ? (deviceModel === "hidock-p1" ? "HiDock P1"
-                : deviceModel === "hidock-p1:mini" ? "HiDock P1 Mini"
-                : deviceModel === "hidock-h1" ? "HiDock H1"
-                : deviceModel === "hidock-h1e" ? "HiDock H1E"
-                : "HiDock")
-              : "No device"}
-          </span>
-          <Usb size={14} style={{ opacity: deviceConnected ? 0.6 : 0.3 }} />
-        </button>
-
-        {/* Dark/light toggle */}
-        <button
-          onClick={toggle}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            width: "100%",
-            padding: "7px 10px",
-            borderRadius: 6,
-            border: "none",
-            background: "transparent",
-            color: t.txS,
-            fontSize: 13,
-            cursor: "pointer",
-            marginTop: 4,
-            transition: "background 0.15s",
-          }}
-          onMouseEnter={(e) => {
-            (e.currentTarget as HTMLButtonElement).style.background = dark
-              ? "rgba(255,255,255,0.06)"
-              : "rgba(0,0,0,0.04)";
-          }}
-          onMouseLeave={(e) => {
-            (e.currentTarget as HTMLButtonElement).style.background = "transparent";
-          }}
-        >
-          {dark ? <Sun size={15} /> : <Moon size={15} />}
-          <span>{dark ? "Light mode" : "Dark mode"}</span>
-        </button>
-      </aside>
-
-      {/* Main content */}
-      <main
-        style={{
-          flex: 1,
-          overflow: "auto",
-          background: mainBg,
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 960,
-            margin: "0 auto",
-            padding: "24px 32px",
-          }}
-        >
-          <Outlet />
+          {/* Status bar */}
+          <footer
+            className="flex h-6 shrink-0 items-center gap-4 px-3 text-[11px]"
+            style={{ background: t.cTb, borderTop: hairline, color: t.tx2 }}
+          >
+            <span ref={setStatusEl} className="flex-1 truncate" />
+            <span>Transcription: {transcriptionLabel}</span>
+            <span>Summaries: {summaryLabel}</span>
+          </footer>
         </div>
-      </main>
-    </div>
+      </div>
+    </ToolbarContext.Provider>
   );
 }
