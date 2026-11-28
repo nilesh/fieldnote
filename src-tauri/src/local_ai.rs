@@ -124,7 +124,10 @@ async fn ensure_model(models_dir: &Path, model: &str) -> Result<PathBuf, String>
         .arg(format!("{MODEL_BASE_URL}/{file_name}"));
     if let Err(e) = run_tool(curl, "curl").await {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!("Could not download the Whisper model {file_name}: {e}"));
+        return Err(format!(
+            "Could not download the Whisper model {file_name}. Check your internet \
+             connection and free disk space (models are 150 to 600 MB). Details: {e}"
+        ));
     }
 
     std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
@@ -146,6 +149,15 @@ pub async fn transcribe_with_whisper_cpp(
     let ffmpeg = find_tool("ffmpeg")
         .ok_or_else(|| "ffmpeg is not installed. Install it with: brew install ffmpeg".to_string())?;
 
+    // Only an existing local file is accepted: ffmpeg would otherwise treat
+    // a URL or protocol string as something to fetch.
+    let audio = std::fs::canonicalize(file_path)
+        .ok()
+        .filter(|p| p.is_file())
+        .ok_or_else(|| format!("Audio file not found: {file_path}"))?;
+    let mut ffmpeg_input = std::ffi::OsString::from("file:");
+    ffmpeg_input.push(&audio);
+
     let model_path = ensure_model(models_dir, model).await?;
 
     let nanos = std::time::SystemTime::now()
@@ -160,7 +172,9 @@ pub async fn transcribe_with_whisper_cpp(
         let wav = work_dir.join("audio.wav");
         let mut convert = tokio::process::Command::new(ffmpeg);
         convert
-            .args(["-y", "-i", file_path, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+            .args(["-y", "-protocol_whitelist", "file", "-i"])
+            .arg(&ffmpeg_input)
+            .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
             .arg(&wav);
         run_tool(convert, "ffmpeg").await?;
 
