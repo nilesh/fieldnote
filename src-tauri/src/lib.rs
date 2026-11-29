@@ -30,6 +30,13 @@ fn open_settings_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Open the system print panel for the calling window. Its PDF menu is how
+/// a meeting is exported as PDF.
+#[tauri::command]
+fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -40,6 +47,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
+            print_window,
             commands::compute_md5,
             commands::save_recording,
             commands::get_app_data_dir,

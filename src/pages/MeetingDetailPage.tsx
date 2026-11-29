@@ -17,6 +17,12 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { listen } from "@tauri-apps/api/event";
 import ActivityProgress, { type Activity } from "@/components/ActivityProgress";
 
+const EXPORT_FORMATS: { label: string; run: (data: MeetingExport) => Promise<unknown> }[] = [
+  { label: "PDF", run: exportPdf },
+  { label: "Markdown", run: exportMarkdown },
+  { label: "HTML", run: exportHtml },
+];
+
 /** Payload of the backend's "transcription-progress" event. */
 interface TranscriptionProgress {
   stage: "downloadingModel" | "preparingAudio" | "transcribing";
@@ -31,6 +37,7 @@ import { getProvider, getProviderApiKey, isProviderReady, isLocalTranscription }
 import { readFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import ReactMarkdown from "react-markdown";
+import { exportHtml, exportMarkdown, exportPdf, type MeetingExport } from "@/lib/export";
 import type { TranscriptionSegment, ActionItem, KeyDecision } from "@/types";
 import { VOICE_COLORS } from "@/lib/theme";
 import type { Theme } from "@/lib/theme";
@@ -292,6 +299,8 @@ export default function MeetingDetailPage() {
     note.sentimentNeutral != null &&
     note.sentimentNegative != null;
 
+  const hasExportContent = segments.length > 0 || summary !== null;
+
   const tabs: { key: Tab; label: string }[] = [
     { key: "transcript", label: "Transcript" },
     { key: "summary", label: "Summary" },
@@ -510,26 +519,21 @@ export default function MeetingDetailPage() {
 
         {/* Export buttons row */}
         <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-          {["PDF", "Markdown", "Notion"].map((label) => (
-            <button
+          {EXPORT_FORMATS.map(({ label, run }) => (
+            <Button
               key={label}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 12,
-                fontWeight: 500,
-                color: t.tx2,
-                background: t.bgC,
-                border: `1px solid ${t.bd}`,
-                borderRadius: 7,
-                padding: "6px 12px",
-                cursor: "pointer",
-              }}
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 px-3 text-[12px]"
+              disabled={!hasExportContent}
+              title={hasExportContent ? `Export as ${label}` : "Nothing to export yet"}
+              onClick={() =>
+                run({ note, summary, actions, decisions, segments }).catch((e) => setError(String(e)))
+              }
             >
-              <Upload size={13} />
+              <Upload />
               {label}
-            </button>
+            </Button>
           ))}
         </div>
 
