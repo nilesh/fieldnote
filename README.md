@@ -2,6 +2,8 @@
 
 Desktop companion app for the **HiDock P1** voice recorder. Import recordings over USB, transcribe them, generate meeting summaries, and manage the device itself, without the HiNotes web app. It can run with no API keys at all: transcription on your Mac with Whisper, summaries through your local Claude login.
 
+![FieldNote showing the recordings on a connected HiDock P1, with device status on the right](docs/screenshots/device-files.png)
+
 ## Features
 
 ### Recordings
@@ -25,6 +27,15 @@ Desktop companion app for the **HiDock P1** voice recorder. Import recordings ov
 - **Native macOS layout**: toolbar in the title bar, source-list sidebar, status bar, and Settings in its own window (⌘,)
 - **Follows the system appearance**: light and dark
 - **Local-first**: everything is stored in a local SQLite database. Audio leaves your Mac only if you choose a cloud transcription or summary provider.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Meetings: the list of recordings beside the selected meeting](docs/screenshots/meetings.png) **Meetings** | ![Device configuration: recording quality, BlueCatch, Auto Record and Factory Reset](docs/screenshots/device-configuration.png) **Device configuration** |
+| ![Settings window, AI Models tab: Local Whisper and Claude local login](docs/screenshots/settings-ai-models.png) **Settings: AI Models** | ![Settings window, General tab](docs/screenshots/settings-general.png) **Settings: General** |
+
+## Good to know
 
 The device can talk to only one app at a time. Close or disconnect HiNotes in your browser before connecting from FieldNote.
 
