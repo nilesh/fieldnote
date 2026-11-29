@@ -14,10 +14,23 @@ import { ToolbarTitle, ToolbarActions, StatusText } from "@/components/Toolbar";
 import { deviceLabel } from "@/components/Layout";
 import DeviceStatusBar, { type DeviceStatus } from "@/components/DeviceStatusBar";
 import hidockP1Image from "@/assets/hidock-p1.png";
+import DeviceConfiguration from "@/components/device/DeviceConfiguration";
+import DeviceAbout from "@/components/device/DeviceAbout";
+import DeviceGuide from "@/components/device/DeviceGuide";
+import BlueCatchDialog from "@/components/device/BlueCatchDialog";
 import type { NoteState } from "@/types";
 
-// How often the device status strip is refreshed while connected.
+// How often the device status is refreshed while connected.
 const STATUS_REFRESH_MS = 5_000;
+
+type Section = "files" | "configuration" | "about" | "guide";
+
+const SECTIONS: { id: Section; label: string }[] = [
+  { id: "files", label: "Files" },
+  { id: "configuration", label: "Configuration" },
+  { id: "about", label: "About" },
+  { id: "guide", label: "Guide" },
+];
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -86,6 +99,8 @@ export default function DevicePage() {
 
   const [deviceInfo, setDeviceInfo] = useState<UsbDeviceInfo | null>(null);
   const [status, setStatus] = useState<DeviceStatus | null>(null);
+  const [section, setSection] = useState<Section>("files");
+  const [blueCatchOpen, setBlueCatchOpen] = useState(false);
   const [files, setFiles] = useState<DisplayFile[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scanning, setScanning] = useState(false);
@@ -157,25 +172,25 @@ export default function DevicePage() {
   // ── Device status ───────────────────────────────────────────────────────────
   // Read-only snapshot (battery, storage, recording state...), refreshed while
   // the device is connected. Paused during a transfer, which needs the link.
-  const statusActive = deviceInfo !== null && !scanning && !importing;
+  // Also paused while the BlueCatch dialog scans, so queries do not queue up
+  // behind each six-second scan cycle.
+  const statusActive = deviceInfo !== null && !scanning && !importing && !blueCatchOpen;
+
+  /** Re-read the status now, for use right after a setting is changed. */
+  const refreshStatus = useCallback(async () => {
+    try {
+      setStatus(await invoke<DeviceStatus>("usb_get_status"));
+    } catch {
+      // Keep the last snapshot; the next refresh may succeed.
+    }
+  }, []);
+
   useEffect(() => {
     if (!statusActive) return;
-    let cancelled = false;
-    const refresh = () =>
-      invoke<DeviceStatus>("usb_get_status")
-        .then((next) => {
-          if (!cancelled) setStatus(next);
-        })
-        .catch(() => {
-          // Keep the last snapshot; the next refresh may succeed.
-        });
-    refresh();
-    const timer = setInterval(refresh, STATUS_REFRESH_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [statusActive]);
+    refreshStatus();
+    const timer = setInterval(refreshStatus, STATUS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [statusActive, refreshStatus]);
 
   // ── Selection helpers ───────────────────────────────────────────────────────
   const toggleFile = (name: string) =>
@@ -358,6 +373,67 @@ export default function DevicePage() {
       {/* Connected view */}
       {connected && (
         <div className="flex flex-1 flex-col overflow-hidden">
+          {/* Section switcher */}
+          <div
+            className="flex shrink-0 justify-center py-2"
+            style={{ borderBottom: `1px solid ${t.cLn}` }}
+          >
+            <div
+              role="group"
+              aria-label="Device section"
+              className="flex rounded-[7px] p-0.5"
+              style={{ background: t.bgA }}
+            >
+              {SECTIONS.map(({ id, label }) => {
+                const active = section === id;
+                return (
+                  <Button
+                    key={id}
+                    variant="ghost"
+                    aria-pressed={active}
+                    onClick={() => setSection(id)}
+                    className="h-6 rounded-[5px] px-4 text-[13px] hover:bg-transparent"
+                    style={{
+                      fontWeight: active ? 600 : 400,
+                      color: t.tx,
+                      background: active ? t.bgC : "transparent",
+                      boxShadow: active ? t.sh : "none",
+                    }}
+                  >
+                    {label}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+
+          {section === "configuration" && (
+            <DeviceConfiguration
+              status={status}
+              firmware={deviceInfo.versionNumber}
+              onChanged={refreshStatus}
+              onOpenBlueCatch={() => setBlueCatchOpen(true)}
+              onReset={handleConnect}
+            />
+          )}
+          {section === "about" && (
+            <DeviceAbout
+              serial={deviceInfo.sn}
+              firmware={deviceInfo.versionCode}
+              status={status}
+              onChanged={refreshStatus}
+            />
+          )}
+          {section === "guide" && <DeviceGuide />}
+          <BlueCatchDialog
+            open={blueCatchOpen}
+            onClose={() => setBlueCatchOpen(false)}
+            status={status}
+            onChanged={refreshStatus}
+          />
+
+          {section === "files" && (
+            <>
           {/* Selection bar */}
           {files.length > 0 && (
             <div
@@ -581,6 +657,8 @@ export default function DevicePage() {
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       )}
     </div>

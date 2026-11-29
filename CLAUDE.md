@@ -37,7 +37,7 @@ Both directions use the same packet structure:
 - Bulk IN endpoint: 0x82
 
 ### Command IDs
-Implemented in `usb.rs`: QUERY_DEVICE_INFO = 1, QUERY_FILE_LIST = 4, TRANSFER_FILE = 5, QUERY_FILE_COUNT = 6, DELETE_FILE = 7, plus the read-only status queries 2, 11, 16, 29, 31, 4099, 4100, 4103 and 4106 (`UsbSession::get_status`).
+Implemented in `usb.rs`: QUERY_DEVICE_INFO = 1, QUERY_FILE_LIST = 4, TRANSFER_FILE = 5, QUERY_FILE_COUNT = 6, DELETE_FILE = 7, plus the read-only status queries 2, 11, 16, 29, 31, 4099, 4100, 4103 and 4106 (`UsbSession::get_status`). Also implemented and tested on a P1: 3 (set time), 12 (auto-record and record-on-vibe switches), 30 (quality), 4101/4102 (scan). Implemented but not yet run on a device: 4098 connect/disconnect, 4104 clear paired, 19 factory reset. Diagnostic: `cargo run --example usb_control`.
 GET_FILE_BLOCK = 13 is not used: after TRANSFER_FILE the device streams the whole file as CMD 5 packets; sending 13 mid-download makes the next session's first command time out.
 
 ### Commands not yet implemented
@@ -56,7 +56,7 @@ From the HiNotes web app script (`/assets/js/index-*.js`, 29 Nov 2026) and a liv
 | 20 | SCHEDULE_INFO | per meeting: 8-byte start, 8-byte end, 2 zero bytes, 34 bytes of shortcut key codes | ok/fail |
 | 28 | SEND_KEY_CODE | 2 bytes. `02 03` = stop recording; `01 04` used around live sessions (meaning unconfirmed) | ok/fail |
 | 29 | GET_RECORDING_STATUS | | empty when idle; else type (0 recording, else whisper), name length + name, u16 duration, sample count + level samples |
-| 30 | SET_RECORDING_QUALITY | `00 00 00 q`: 1 = high, 0 = normal (2 on P1 firmware below 1.4.6) | ok/fail |
+| 30 | SET_RECORDING_QUALITY | `00 00 00 q`: 1 = high, 0 = normal (2 on P1 firmware below 1.4.6) | ok/fail. The P1 applies it several seconds later; until then command 31 still returns the old value. Normal reads back as 2 |
 | 31 | GET_RECORDING_QUALITY | | u32: 0 or 2 = normal, else high. Seen: 1 |
 | 32 / 33 / 34 | REALTIME read setting / control / transfer | control: `00 00 00 op 00 00 00 arg`, op 1 start, 2 pause, 0 stop | transfer: u32 rest, u32 muted, audio data |
 | 4097 | BLUETOOTH_SCAN | | u16 count, then per device u16 name length, name, 6-byte MAC |

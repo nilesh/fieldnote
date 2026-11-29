@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::AppHandle;
 use tauri::Manager;
 use tauri::Emitter;
-use crate::usb::{self, UsbSession, UsbDeviceInfo, FileEntry, DeviceStatus};
+use crate::usb::{
+    self, BluetoothStatus, DeviceStatus, DeviceSwitch, FileEntry, NearbyDevice, UsbDeviceInfo,
+    UsbSession,
+};
 
 /// Global USB session — kept alive so we don't have to re-claim the interface
 /// (which races with accessoryd on macOS) for every operation.
@@ -125,6 +128,63 @@ pub async fn usb_get_status() -> Result<DeviceStatus, String> {
     tokio::task::spawn_blocking(|| with_session(|s| s.get_status()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Run a blocking device operation on the shared USB session.
+async fn on_device<T: Send + 'static>(
+    f: impl FnMut(&mut UsbSession) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(move || with_session(f))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Set the device clock. `digits` is local time as `YYYYMMDDhhmmss`.
+#[tauri::command]
+pub async fn usb_set_time(digits: String) -> Result<(), String> {
+    on_device(move |s| s.set_time(&digits)).await
+}
+
+#[tauri::command]
+pub async fn usb_set_switch(switch: DeviceSwitch, on: bool) -> Result<(), String> {
+    on_device(move |s| s.set_switch(switch, on)).await
+}
+
+#[tauri::command]
+pub async fn usb_set_recording_quality(high: bool, firmware: u32) -> Result<(), String> {
+    on_device(move |s| s.set_recording_quality(high, firmware)).await
+}
+
+/// One Bluetooth scan cycle; takes about six seconds.
+#[tauri::command]
+pub async fn usb_bluetooth_scan() -> Result<Vec<NearbyDevice>, String> {
+    on_device(|s| s.bluetooth_scan()).await
+}
+
+#[tauri::command]
+pub async fn usb_bluetooth_stop_scan() -> Result<(), String> {
+    on_device(|s| s.bluetooth_stop_scan()).await
+}
+
+#[tauri::command]
+pub async fn usb_bluetooth_connect(mac: String, paired: bool) -> Result<BluetoothStatus, String> {
+    on_device(move |s| s.bluetooth_connect(&mac, paired)).await
+}
+
+#[tauri::command]
+pub async fn usb_bluetooth_disconnect() -> Result<(), String> {
+    on_device(|s| s.bluetooth_disconnect()).await
+}
+
+#[tauri::command]
+pub async fn usb_bluetooth_clear_paired() -> Result<(), String> {
+    on_device(|s| s.bluetooth_clear_paired()).await
+}
+
+/// Erase all recordings and restore default settings.
+#[tauri::command]
+pub async fn usb_factory_reset() -> Result<(), String> {
+    on_device(|s| s.factory_reset()).await
 }
 
 /// Download a file from the connected HiDock device.

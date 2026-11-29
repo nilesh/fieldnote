@@ -87,6 +87,24 @@ const CMD_GET_BATTERY_STATUS:     u16 = 4100;
 const CMD_BT_GET_PAIRED_DEV_LIST: u16 = 4103;
 const CMD_GET_AUDIO_INPUT_DEV:    u16 = 4106;
 
+// Commands that change the device
+const CMD_SET_DEVICE_TIME:        u16 = 3;
+const CMD_SET_SETTINGS:           u16 = 12;
+const CMD_RESTORE_FACTORY:        u16 = 19;
+const CMD_SET_RECORDING_QUALITY:  u16 = 30;
+const CMD_BLUETOOTH_CMD:          u16 = 4098;
+const CMD_BT_SCAN:                u16 = 4101;
+const CMD_BT_DEV_LIST:            u16 = 4102;
+const CMD_BT_REMOVE_PAIRED_DEV:   u16 = 4104;
+
+/// P1 firmware 1.4.6: from here "normal" recording quality is sent as 0, before as 2.
+const P1_QUALITY_V2_FIRMWARE: u32 = 66566;
+
+/// How long to wait for the reply to a command that changes something.
+const COMMAND_TIMEOUT_MS: u64 = 5_000;
+/// Scan duration requested from the device, as HiNotes does.
+const BT_SCAN_SECONDS: u8 = 10;
+
 /// How long to wait for the reply to a status query.
 const STATUS_TIMEOUT_MS: u64 = 1_500;
 
@@ -185,6 +203,35 @@ pub struct BluetoothStatus {
     pub state: String,
     pub name: Option<String>,
     pub mac: Option<String>,
+}
+
+/// A device found by a Bluetooth scan.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearbyDevice {
+    pub name: String,
+    pub mac: String,
+    pub rssi: u8,
+    /// True when the Bluetooth class says headset or microphone.
+    pub audio: bool,
+}
+
+/// A device switch that can be turned on or off.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceSwitch {
+    AutoRecord,
+    RecordOnVibe,
+}
+
+impl DeviceSwitch {
+    /// Index of the switch's byte in the settings message.
+    fn byte_index(self) -> usize {
+        match self {
+            DeviceSwitch::AutoRecord => 3,
+            DeviceSwitch::RecordOnVibe => 19,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -309,6 +356,53 @@ fn parse_settings(b: &[u8]) -> DeviceSettings {
         bluetooth_tone: b.get(15).map(|&v| v != 1),
         record_on_vibe: on(19),
     }
+}
+
+/// "DA-20-17-A6-FD-60" to its six bytes.
+fn parse_mac(mac: &str) -> Result<[u8; 6], String> {
+    let parts: Vec<&str> = mac.split('-').collect();
+    let bytes: Option<Vec<u8>> = parts.iter().map(|p| u8::from_str_radix(p, 16).ok()).collect();
+    bytes
+        .and_then(|b| <[u8; 6]>::try_from(b).ok())
+        .ok_or_else(|| format!("Invalid Bluetooth address: {mac}"))
+}
+
+/// u16 count, then per device: u16 name length, name, 6-byte MAC, 1-byte
+/// RSSI, 3-byte class of device.
+fn parse_scan_results(b: &[u8]) -> Vec<NearbyDevice> {
+    let mut out = Vec::new();
+    let Some(count) = b.get(..2).map(|c| u16::from_be_bytes([c[0], c[1]])) else { return out };
+    let mut pos = 2;
+    for _ in 0..count {
+        let Some(len) = b.get(pos..pos + 2).map(|l| u16::from_be_bytes([l[0], l[1]]) as usize) else { break };
+        pos += 2;
+        let (Some(name), Some(rest)) = (b.get(pos..pos + len), b.get(pos + len..pos + len + 10)) else { break };
+        pos += len + 10;
+        let class = u32::from_be_bytes([0, rest[7], rest[8], rest[9]]);
+        let name = String::from_utf8_lossy(name).trim().to_string();
+        if !name.is_empty() {
+            out.push(NearbyDevice {
+                name,
+                mac: format_mac(&rest[..6]),
+                rssi: rest[6],
+                // Major device class 4 is audio/video.
+                audio: (class & 0x1F00) >> 8 == 4,
+            });
+        }
+    }
+    out
+}
+
+/// A local date and time as the seven BCD bytes `YYYYMMDDhhmmss`.
+fn bcd_time(digits: &str) -> Result<Vec<u8>, String> {
+    if digits.len() != 14 || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("Invalid time: {digits}"));
+    }
+    Ok(digits
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| ((pair[0] - b'0') << 4) | (pair[1] - b'0'))
+        .collect())
 }
 
 /// u16 count, then per device: u16 name length, name, 6-byte MAC, 1-byte sequence.
@@ -542,6 +636,101 @@ impl UsbSession {
         }
     }
 
+    /// Send a command whose reply is a single result byte (0 = success).
+    fn command(&mut self, cmd: u16, body: &[u8], timeout_ms: u64, what: &str) -> Result<(), String> {
+        let reply = self.request(cmd, body, timeout_ms)?;
+        match reply.first() {
+            Some(0) => Ok(()),
+            _ => Err(format!("The device refused to {what}")),
+        }
+    }
+
+    // ── Commands that change the device ──────────────────────────────────────
+
+    /// Set the device clock. `digits` is local time as `YYYYMMDDhhmmss`.
+    pub fn set_time(&mut self, digits: &str) -> Result<(), String> {
+        let body = bcd_time(digits)?;
+        self.command(CMD_SET_DEVICE_TIME, &body, COMMAND_TIMEOUT_MS, "set the clock")
+    }
+
+    /// Turn one of the device's switches on or off.
+    pub fn set_switch(&mut self, switch: DeviceSwitch, on: bool) -> Result<(), String> {
+        let mut body = vec![0u8; switch.byte_index() + 1];
+        body[switch.byte_index()] = if on { 1 } else { 2 };
+        self.command(CMD_SET_SETTINGS, &body, COMMAND_TIMEOUT_MS, "change the setting")
+    }
+
+    /// Switch between high and normal recording quality. `firmware` is the
+    /// device's version number, which decides how "normal" is encoded.
+    pub fn set_recording_quality(&mut self, high: bool, firmware: u32) -> Result<(), String> {
+        let value = if high {
+            1
+        } else if self.model == "hidock-p1" && firmware < P1_QUALITY_V2_FIRMWARE {
+            2
+        } else {
+            0
+        };
+        self.command(
+            CMD_SET_RECORDING_QUALITY,
+            &[0, 0, 0, value],
+            COMMAND_TIMEOUT_MS,
+            "change the recording quality",
+        )
+    }
+
+    /// Run one Bluetooth scan cycle (about six seconds) and return what the
+    /// device found. Mirrors the cycle HiNotes runs: scan, stop, read results.
+    pub fn bluetooth_scan(&mut self) -> Result<Vec<NearbyDevice>, String> {
+        self.command(CMD_BT_SCAN, &[1, BT_SCAN_SECONDS], COMMAND_TIMEOUT_MS, "start a Bluetooth scan")?;
+        std::thread::sleep(Duration::from_secs(5));
+        // A failed stop is not fatal: the scan also ends by itself.
+        let _ = self.command(CMD_BT_SCAN, &[0, 0], COMMAND_TIMEOUT_MS, "stop the Bluetooth scan");
+        std::thread::sleep(Duration::from_millis(500));
+        let reply = self.request(CMD_BT_DEV_LIST, &[], COMMAND_TIMEOUT_MS)?;
+        Ok(parse_scan_results(&reply))
+    }
+
+    /// Stop a Bluetooth scan that may still be running.
+    pub fn bluetooth_stop_scan(&mut self) -> Result<(), String> {
+        self.command(CMD_BT_SCAN, &[0, 0], COMMAND_TIMEOUT_MS, "stop the Bluetooth scan")
+    }
+
+    /// Connect to a Bluetooth device and wait (up to 30 s) for the link.
+    /// `paired` selects a reconnect to a remembered device.
+    pub fn bluetooth_connect(&mut self, mac: &str, paired: bool) -> Result<BluetoothStatus, String> {
+        let mut body = vec![if paired { 3 } else { 0 }];
+        body.extend_from_slice(&parse_mac(mac)?);
+        self.command(CMD_BLUETOOTH_CMD, &body, COMMAND_TIMEOUT_MS, "connect")?;
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let status = self
+                .request(CMD_BLUETOOTH_STATUS, &[], STATUS_TIMEOUT_MS)
+                .map(|b| parse_bluetooth_status(&b))?;
+            if status.state == "connected" {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return Err("The device did not connect within 30 seconds".to_string());
+            }
+        }
+    }
+
+    pub fn bluetooth_disconnect(&mut self) -> Result<(), String> {
+        self.command(CMD_BLUETOOTH_CMD, &[1], COMMAND_TIMEOUT_MS, "disconnect")
+    }
+
+    /// Forget every paired Bluetooth device.
+    pub fn bluetooth_clear_paired(&mut self) -> Result<(), String> {
+        self.command(CMD_BT_REMOVE_PAIRED_DEV, &[0], COMMAND_TIMEOUT_MS, "clear the paired devices")
+    }
+
+    /// Erase all recordings and restore the device's default settings.
+    pub fn factory_reset(&mut self) -> Result<(), String> {
+        self.command(CMD_RESTORE_FACTORY, &[1, 2, 3, 4], 60_000, "reset")
+    }
+
     // ── Protocol commands ────────────────────────────────────────────────────
 
     /// Read the device's status: battery, storage, clock, recording state,
@@ -581,8 +770,10 @@ impl UsbSession {
     /// Send one command and return the reply's command ID and body. For
     /// exploring device commands that do not have a typed wrapper yet.
     pub fn query(&mut self, cmd: u16, body: &[u8], timeout_ms: u64) -> Result<(u16, Vec<u8>), String> {
-        let pkt = self.transact(cmd, body, timeout_ms)?;
-        Ok((pkt.id, pkt.body))
+        // Matched on command ID, so a stale reply left over from an earlier
+        // session is not mistaken for this one.
+        let reply = self.request(cmd, body, timeout_ms)?;
+        Ok((cmd, reply))
     }
 
     pub fn get_device_info(&mut self) -> Result<UsbDeviceInfo, String> {

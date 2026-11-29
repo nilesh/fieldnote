@@ -16,6 +16,7 @@ export interface DeviceStatus {
   bluetooth: {
     state: "disconnected" | "scanning" | "connecting" | "connected";
     name: string | null;
+    mac: string | null;
   } | null;
   pairedDevices: { name: string; mac: string }[] | null;
   audioInput: "bluetooth" | "built-in" | null;
@@ -72,17 +73,12 @@ function earphonesText(status: DeviceStatus): string | null {
   return `Not connected · ${paired.length} paired`;
 }
 
-function onOff(value: boolean | null | undefined): string | null {
-  return value == null ? null : value ? "On" : "Off";
-}
-
 /**
  * Read-only list of what the device reports about itself, shown in the
  * Device page inspector. Items the device did not report are left out.
  */
 export default function DeviceStatusBar({ status }: { status: DeviceStatus }) {
   const t = useThemeStore((s) => s.t);
-  const s = status.settings;
 
   const items: { label: string; value: string | null; alert?: boolean }[] = [
     { label: "Battery", value: status.battery ? batteryText(status.battery) : null },
@@ -117,11 +113,6 @@ export default function DeviceStatusBar({ status }: { status: DeviceStatus }) {
             : "Built-in",
     },
     { label: "Clock", value: status.deviceTime ? clockDrift(status.deviceTime) : "Not set" },
-    { label: "Auto-record", value: onOff(s?.autoRecord) },
-    { label: "Auto-play", value: onOff(s?.autoPlay) },
-    { label: "Recording prompt", value: onOff(s?.notification) },
-    { label: "Bluetooth tone", value: onOff(s?.bluetoothTone) },
-    { label: "Save vibe-mic recordings", value: onOff(s?.recordOnVibe) },
   ];
 
   return (
