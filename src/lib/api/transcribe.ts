@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
 import type { AppSettings, TranscriptionSegment, TranscriptionModel } from "@/types";
 import { isLocalTranscription, localWhisperModel } from "@/lib/models";
+import { assignSpeakers, type SpeakerTurn } from "@/lib/transcript";
 
 const WHISPER_URL = "https://api.openai.com/v1/audio/transcriptions";
 
@@ -16,6 +17,8 @@ export interface WhisperSegment {
   start: number;
   end: number;
   text: string;
+  /** Set by speaker detection; absent or null when it has not run. */
+  speaker?: string | null;
 }
 
 export async function transcribeAudio(
@@ -82,6 +85,18 @@ export async function transcribeFile(
   return transcribeAudio(settings.openaiApiKey, audioData, filename, language, model);
 }
 
+/**
+ * Work out who speaks when (locally, whichever transcription model was used)
+ * and attach a speaker to each segment.
+ */
+export async function detectSpeakers(
+  audioPath: string,
+  segments: WhisperSegment[]
+): Promise<WhisperSegment[]> {
+  const turns = await invoke<SpeakerTurn[]>("detect_speakers_local", { filePath: audioPath });
+  return assignSpeakers(segments, turns);
+}
+
 /** Why transcription cannot run with the current settings, or null if it can. */
 export function transcriptionBlocker(settings: AppSettings): string | null {
   if (isLocalTranscription(settings.transcriptionModel) || settings.openaiApiKey) return null;
@@ -99,7 +114,7 @@ export function toTranscriptionSegments(
     beginMs: Math.round(s.start * 1000),
     endMs: Math.round(s.end * 1000),
     sentence: s.text.trim(),
-    speaker: null,
+    speaker: s.speaker ?? null,
     model,
     createdAt: Date.now(),
   }));

@@ -68,6 +68,7 @@ pub fn run() {
             commands::usb_delete_file,
             commands::check_usb_device,
             local_ai::transcribe_local,
+            local_ai::detect_speakers_local,
             local_ai::summarize_with_claude_cli,
         ])
         .setup(|app| {

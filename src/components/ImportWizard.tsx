@@ -15,7 +15,12 @@ import {
 import { useThemeStore } from "@/stores/themeStore";
 import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { transcribeFile, transcriptionBlocker, toTranscriptionSegments } from "@/lib/api/transcribe";
+import {
+  detectSpeakers,
+  transcribeFile,
+  transcriptionBlocker,
+  toTranscriptionSegments,
+} from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
 import { getProviderApiKey, isProviderReady } from "@/lib/models";
 import type { Note, NoteState, TranscriptionSegment } from "@/types";
@@ -475,9 +480,11 @@ export default function ImportWizard({
         // Transcribe with the model chosen in Settings (local or OpenAI).
         // Local Whisper reports a percentage, which moves the bar within
         // this file's share of the speech-to-text step.
-        const stopListening = await listen<{ percent: number | null }>(
+        const stopListening = await listen<{ stage: string; percent: number | null }>(
           "transcription-progress",
           (event) => {
+            // Only the speech-to-text stage moves this part of the bar.
+            if (event.payload.stage !== "transcribing") return;
             const done = i + (event.payload.percent ?? 0) / 100;
             setTranscriptionProgress(10 + Math.round((done / notesToProcess.length) * 30));
           }
@@ -485,6 +492,14 @@ export default function ImportWizard({
         let whisperSegs;
         try {
           whisperSegs = await transcribeFile(settings, audioPath, mp3Name);
+          if (settings.speakerDetection && whisperSegs.length > 0) {
+            // Speaker labels are optional: keep the transcript if this fails.
+            try {
+              whisperSegs = await detectSpeakers(audioPath, whisperSegs);
+            } catch (err) {
+              console.error("Speaker detection failed for", note.filename, err);
+            }
+          }
         } finally {
           stopListening();
         }
@@ -503,10 +518,10 @@ export default function ImportWizard({
       setTaskStates((s) => ({ ...s, stt: "done" }));
       setTranscriptionProgress(40);
 
-      // ── Speaker diarization (mark from Whisper data if available) ──────────
+      // ── Speaker diarization ─────────────────────────────────────────────────
+      // Runs per file in the loop above, when enabled in Settings.
       setTaskStates((s) => ({ ...s, diarize: "active" }));
       setTranscriptionProgress(50);
-      // Whisper doesn't natively provide speakers, but we mark task as done
       setTaskStates((s) => ({ ...s, diarize: "done" }));
       setTranscriptionProgress(55);
 

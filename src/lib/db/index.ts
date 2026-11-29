@@ -246,6 +246,20 @@ export async function deleteTranscriptions(noteId: string): Promise<void> {
   await db.execute("DELETE FROM transcriptions WHERE note_id = ?", [noteId]);
 }
 
+/** Rename a speaker (or clear it, with null) on every segment of a note. */
+export async function renameSpeaker(
+  noteId: string,
+  from: string,
+  to: string | null
+): Promise<void> {
+  const db = await getDb();
+  await db.execute("UPDATE transcriptions SET speaker = ? WHERE note_id = ? AND speaker = ?", [
+    to,
+    noteId,
+    from,
+  ]);
+}
+
 export async function updateSegmentSpeaker(
   segmentId: string,
   speaker: string | null

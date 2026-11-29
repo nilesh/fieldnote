@@ -220,7 +220,7 @@ export default function SettingsWindow() {
                 />
                 <CheckRow
                   id="speakers"
-                  label="Detect speakers"
+                  label="Detect speakers when transcribing"
                   checked={form.speakerDetection}
                   onChange={(v) => set("speakerDetection", v)}
                 />

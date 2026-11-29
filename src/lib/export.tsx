@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { formatDateTime, formatDuration } from "@/lib/utils";
+import { groupSegments } from "@/lib/transcript";
 import type { ActionItem, KeyDecision, Note, Summary, TranscriptionSegment } from "@/types";
 
 export interface MeetingExport {
@@ -40,6 +41,11 @@ function timestamp(ms: number): string {
   const s = total % 60;
   const mmss = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   return h > 0 ? `${h}:${mmss}` : mmss;
+}
+
+/** The sentences of one transcript block as a single paragraph. */
+function blockText(segments: TranscriptionSegment[]): string {
+  return segments.map((s) => s.sentence.trim()).join(" ");
 }
 
 function escapeHtml(text: string): string {
@@ -78,9 +84,9 @@ export function buildMarkdown({ note, summary, actions, decisions, segments }: M
   }
   if (segments.length > 0) {
     out.push("## Transcript", "");
-    for (const s of segments) {
-      const speaker = s.speaker ? `**${s.speaker}:** ` : "";
-      out.push(`\`${timestamp(s.beginMs)}\` ${speaker}${s.sentence}`, "");
+    for (const block of groupSegments(segments)) {
+      const speaker = block.speaker ? `**${block.speaker}** ` : "";
+      out.push(`${speaker}\`${timestamp(block.beginMs)}\``, "", blockText(block.segments), "");
     }
   }
   return out.join("\n").trimEnd() + "\n";
@@ -97,9 +103,9 @@ const DOCUMENT_CSS = `
   .fn-doc ul, .fn-doc ol { padding-left: 22px; }
   .fn-doc li { margin: 3px 0; }
   .fn-doc .fn-done { color: #414E58; text-decoration: line-through; }
-  .fn-doc table { border-collapse: collapse; width: 100%; }
-  .fn-doc td { vertical-align: top; padding: 4px 0; }
-  .fn-doc td.fn-time { width: 64px; color: #414E58; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fn-doc .fn-turn { margin: 14px 0 2px; }
+  .fn-doc .fn-said { margin: 0; }
+  .fn-doc .fn-time { color: #414E58; font-size: 13px; font-variant-numeric: tabular-nums; }
   .fn-doc .fn-speaker { font-weight: 600; }
 `;
 
@@ -128,14 +134,14 @@ function buildBodyHtml({ note, summary, actions, decisions, segments }: MeetingE
     out.push("</ol>");
   }
   if (segments.length > 0) {
-    out.push("<h2>Transcript</h2>", "<table>");
-    for (const s of segments) {
-      const speaker = s.speaker ? `<span class="fn-speaker">${escapeHtml(s.speaker)}:</span> ` : "";
+    out.push("<h2>Transcript</h2>");
+    for (const block of groupSegments(segments)) {
+      const speaker = block.speaker ? `<span class="fn-speaker">${escapeHtml(block.speaker)}</span> ` : "";
       out.push(
-        `<tr><td class="fn-time">${timestamp(s.beginMs)}</td><td>${speaker}${escapeHtml(s.sentence)}</td></tr>`
+        `<p class="fn-turn">${speaker}<span class="fn-time">${timestamp(block.beginMs)}</span></p>`,
+        `<p class="fn-said">${escapeHtml(blockText(block.segments))}</p>`
       );
     }
-    out.push("</table>");
   }
   return out.join("\n");
 }

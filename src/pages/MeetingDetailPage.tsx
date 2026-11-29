@@ -25,19 +25,25 @@ const EXPORT_FORMATS: { label: string; run: (data: MeetingExport) => Promise<unk
 
 /** Payload of the backend's "transcription-progress" event. */
 interface TranscriptionProgress {
-  stage: "downloadingModel" | "preparingAudio" | "transcribing";
+  stage: "downloadingModel" | "preparingAudio" | "transcribing" | "detectingSpeakers";
   percent: number | null;
 }
 import { Button } from "@/components/ui/button";
 import { useThemeStore } from "@/stores/themeStore";
 import { formatDuration, formatDateTime } from "@/lib/utils";
-import { transcribeFile, transcriptionBlocker, toTranscriptionSegments } from "@/lib/api/transcribe";
+import {
+  detectSpeakers,
+  transcribeFile,
+  transcriptionBlocker,
+  toTranscriptionSegments,
+} from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
 import { getProvider, getProviderApiKey, isProviderReady, isLocalTranscription } from "@/lib/models";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import ReactMarkdown from "react-markdown";
 import { exportHtml, exportMarkdown, exportPdf, type MeetingExport } from "@/lib/export";
+import { groupSegments } from "@/lib/transcript";
 import type { TranscriptionSegment, ActionItem, KeyDecision } from "@/types";
 import { VOICE_COLORS } from "@/lib/theme";
 import type { Theme } from "@/lib/theme";
@@ -195,6 +201,7 @@ export default function MeetingDetailPage() {
     setError(null);
     setProcessing("transcribing");
     const startedAt = Date.now();
+    let speakerError: string | null = null;
     const show = (label: string, percent: number | null = null) =>
       setActivity({ label, percent, startedAt });
     show("Preparing audio");
@@ -203,8 +210,9 @@ export default function MeetingDetailPage() {
     // Local Whisper reports its stage and percentage as it runs.
     const stopListening = await listen<TranscriptionProgress>("transcription-progress", (event) => {
       const { stage, percent } = event.payload;
-      if (stage === "downloadingModel") show("Downloading the Whisper model (first use only)");
+      if (stage === "downloadingModel") show("Downloading a model (first use only)");
       else if (stage === "preparingAudio") show("Preparing audio");
+      else if (stage === "detectingSpeakers") show("Detecting speakers", percent ?? 0);
       else show("Transcribing", percent ?? 0);
     });
     try {
@@ -218,13 +226,60 @@ export default function MeetingDetailPage() {
         // The OpenAI API gives no progress while it works.
         show("Transcribing with OpenAI");
       }
-      const whisperSegments = await transcribeFile(settings, audioPath, audioFilename);
+      let whisperSegments = await transcribeFile(settings, audioPath, audioFilename);
+      if (settings.speakerDetection && whisperSegments.length > 0) {
+        // A failure here must not cost the transcript that was just made.
+        try {
+          whisperSegments = await detectSpeakers(audioPath, whisperSegments);
+        } catch (e) {
+          speakerError = `The transcript was saved, but speaker detection failed: ${e}`;
+        }
+      }
       const segs = toTranscriptionSegments(id, whisperSegments, settings.transcriptionModel);
       await setTranscriptions(id, segs);
       await updateNote(id, { state: "transcribed" });
+      if (speakerError) setError(speakerError);
     } catch (e) {
       setError(String(e));
       await updateNote(id, { state: "error" });
+    } finally {
+      stopListening();
+      setActivity(null);
+      setProcessing(null);
+    }
+  };
+
+  /** Label the speakers of the existing transcript without transcribing again. */
+  const runSpeakerDetection = async () => {
+    if (!note || !id || segments.length === 0) return;
+    setError(null);
+    setProcessing("transcribing");
+    const startedAt = Date.now();
+    const show = (label: string, percent: number | null = null) =>
+      setActivity({ label, percent, startedAt });
+    show("Preparing audio");
+    const stopListening = await listen<TranscriptionProgress>("transcription-progress", (event) => {
+      const { stage, percent } = event.payload;
+      if (stage === "downloadingModel") show("Downloading a model (first use only)");
+      else if (stage === "detectingSpeakers") show("Detecting speakers", percent ?? 0);
+      else show("Preparing audio");
+    });
+    try {
+      const labelled = await detectSpeakers(
+        note.filePath,
+        segments.map((seg, i) => ({
+          id: i,
+          start: seg.beginMs / 1000,
+          end: seg.endMs / 1000,
+          text: seg.sentence,
+        }))
+      );
+      await setTranscriptions(
+        id,
+        segments.map(({ id: _id, ...seg }, i) => ({ ...seg, speaker: labelled[i].speaker ?? null }))
+      );
+    } catch (e) {
+      setError(String(e));
     } finally {
       stopListening();
       setActivity(null);
@@ -446,6 +501,18 @@ export default function MeetingDetailPage() {
                 disabled={!!processing}
               >
                 {processing === "transcribing" ? "Transcribing\u2026" : "Transcribe Again"}
+              </Button>
+            )}
+            {segments.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-[13px]"
+                onClick={runSpeakerDetection}
+                disabled={!!processing}
+                title="Work out who is speaking, keeping the current transcript"
+              >
+                Detect Speakers
               </Button>
             )}
             {summary && (
@@ -768,12 +835,15 @@ function TranscriptTab({
   t: Theme;
 }) {
   const updateSegmentSpeaker = useNotesStore((s) => s.updateSegmentSpeaker);
-  const [hoveredIdx, setHoveredIdx] = useState<number>(-1);
-  const [editingIdx, setEditingIdx] = useState<number>(-1);
+  const renameSpeaker = useNotesStore((s) => s.renameSpeaker);
+  // Index of the block whose speaker is being edited, or -1.
+  const [editingBlock, setEditingBlock] = useState(-1);
   const [speakerInput, setSpeakerInput] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Collect existing speaker names from all segments for quick-pick
+  const blocks = useMemo(() => groupSegments(segments), [segments]);
+  const activeId = segments[activeSegmentIdx]?.id;
+
   const existingSpeakers = useMemo(() => {
     const set = new Set<string>();
     for (const seg of segments) {
@@ -782,31 +852,41 @@ function TranscriptTab({
     return Array.from(set).sort();
   }, [segments]);
 
-  const openEditor = (idx: number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setEditingIdx(idx);
-    setSpeakerInput(segments[idx]?.speaker || "");
-    setTimeout(() => inputRef.current?.focus(), 0);
+  const openEditor = (blockIdx: number) => {
+    setEditingBlock(blockIdx);
+    setSpeakerInput(blocks[blockIdx]?.speaker || "");
+    setTimeout(() => inputRef.current?.select(), 0);
   };
 
-  const commitSpeaker = async (idx: number, name: string) => {
-    const seg = segments[idx];
-    if (!seg) return;
-    const speaker = name.trim() || null;
-    if (speaker !== seg.speaker) {
-      await updateSegmentSpeaker(noteId, seg.id, speaker);
-    }
-    setEditingIdx(-1);
+  const closeEditor = () => {
+    setEditingBlock(-1);
     setSpeakerInput("");
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      commitSpeaker(idx, speakerInput);
-    } else if (e.key === "Escape") {
-      setEditingIdx(-1);
-      setSpeakerInput("");
+  /** Put one block's segments under a speaker (or none), leaving others as they are. */
+  const assignBlock = async (blockIdx: number, speaker: string | null) => {
+    const block = blocks[blockIdx];
+    closeEditor();
+    if (!block || speaker === block.speaker) return;
+    for (const seg of block.segments) {
+      await updateSegmentSpeaker(noteId, seg.id, speaker);
+    }
+  };
+
+  /**
+   * Typed name: for a labelled block this renames that speaker throughout the
+   * meeting ("Speaker 1" becomes a real name everywhere); for an unlabelled
+   * block it labels just that block.
+   */
+  const commitTypedName = async (blockIdx: number) => {
+    const block = blocks[blockIdx];
+    const name = speakerInput.trim() || null;
+    if (!block || name === block.speaker) return closeEditor();
+    if (block.speaker) {
+      closeEditor();
+      await renameSpeaker(noteId, block.speaker, name);
+    } else {
+      await assignBlock(blockIdx, name);
     }
   };
 
@@ -818,7 +898,7 @@ function TranscriptTab({
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          color: t.txM,
+          color: t.tx2,
           fontSize: 14,
         }}
       >
@@ -835,157 +915,178 @@ function TranscriptTab({
   }
 
   return (
-    <div style={{ flex: 1, overflowY: "auto", padding: "16px 28px" }}>
-      {segments.map((seg, i) => {
-        const isActive = i === activeSegmentIdx;
-        const isHovered = i === hoveredIdx;
-        const isEditing = i === editingIdx;
-        const speakerColor = seg.speaker ? speakerColors[seg.speaker] || t.lk : t.lk;
+    <div style={{ flex: 1, overflowY: "auto", padding: "12px 28px 20px" }}>
+      {blocks.map((block, blockIdx) => {
+        const color = block.speaker ? speakerColors[block.speaker] || t.lk : t.lk;
+        const isEditing = blockIdx === editingBlock;
+        const first = block.segments[0];
 
         return (
-          <div
-            key={seg.id}
-            onMouseEnter={() => setHoveredIdx(i)}
-            onMouseLeave={() => setHoveredIdx(-1)}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 12,
-              width: "100%",
-              textAlign: "left",
-              background: isActive ? t.acL : isHovered ? t.bgH : "transparent",
-              borderRadius: 8,
-              padding: "10px 12px",
-              cursor: "pointer",
-              transition: "background 0.15s",
-              marginBottom: 2,
-            }}
-          >
-            {/* Timestamp */}
-            <span
-              onClick={() => onSeek(seg)}
-              style={{
-                fontSize: 12,
-                fontVariantNumeric: "tabular-nums",
-                color: t.txM,
-                flexShrink: 0,
-                marginTop: 2,
-                minWidth: 40,
-              }}
-            >
-              {formatDuration(seg.beginMs)}
-            </span>
+          <section key={first.id} style={{ marginBottom: 14 }}>
+            {/* Block header: who, when */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 26, marginBottom: 4 }}>
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: "50%",
+                  background: color,
+                  color: "#ffffff",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                {block.speaker ? speakerInitials(block.speaker) : <UserRound size={12} />}
+              </span>
 
-            {/* Speaker color bar */}
-            <div
-              style={{
-                width: 3,
-                alignSelf: "stretch",
-                borderRadius: 2,
-                background: speakerColor,
-                flexShrink: 0,
-                minHeight: 20,
-              }}
-            />
-
-            {/* Content */}
-            <div style={{ flex: 1, minWidth: 0 }} onClick={() => onSeek(seg)}>
-              {/* Speaker label / editor */}
-              <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: seg.speaker || isEditing || isHovered ? 2 : 0 }}>
-                {isEditing ? (
-                  <div
-                    style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <input
-                      ref={inputRef}
-                      value={speakerInput}
-                      onChange={(e) => setSpeakerInput(e.target.value)}
-                      onKeyDown={(e) => handleInputKeyDown(e, i)}
-                      onBlur={() => commitSpeaker(i, speakerInput)}
-                      placeholder="Speaker name..."
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: t.tx,
-                        background: t.bgI,
-                        border: `1px solid ${t.bd}`,
-                        borderRadius: 4,
-                        padding: "2px 6px",
-                        outline: "none",
-                        width: 120,
-                        fontFamily: "inherit",
-                      }}
-                    />
-                    {existingSpeakers.length > 0 && (
-                      <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
-                        {existingSpeakers.map((name) => (
-                          <button
-                            key={name}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              commitSpeaker(i, name);
-                            }}
-                            style={{
-                              fontSize: 10,
-                              fontWeight: 600,
-                              padding: "2px 6px",
-                              borderRadius: 4,
-                              border: "none",
-                              cursor: "pointer",
-                              background: (speakerColors[name] || t.lk) + "20",
-                              color: speakerColors[name] || t.lk,
-                            }}
-                          >
-                            {name}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : seg.speaker ? (
-                  <span
-                    onClick={(e) => openEditor(i, e)}
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: speakerColor,
-                      cursor: "pointer",
+              {isEditing ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <input
+                    ref={inputRef}
+                    value={speakerInput}
+                    onChange={(e) => setSpeakerInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitTypedName(blockIdx);
+                      } else if (e.key === "Escape") {
+                        closeEditor();
+                      }
                     }}
-                    title="Click to change speaker"
-                  >
-                    {seg.speaker}
-                  </span>
-                ) : isHovered ? (
-                  <button
-                    onClick={(e) => openEditor(i, e)}
+                    onBlur={() => commitTypedName(blockIdx)}
+                    aria-label="Speaker name"
+                    placeholder="Speaker name"
                     style={{
-                      fontSize: 11,
-                      fontWeight: 500,
-                      color: t.txM,
-                      background: "transparent",
-                      border: "none",
-                      cursor: "pointer",
-                      padding: 0,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 3,
-                      opacity: 0.7,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: t.tx,
+                      background: t.bgI,
+                      border: `1px solid ${t.bd}`,
+                      borderRadius: 5,
+                      padding: "2px 6px",
+                      outline: "none",
+                      width: 150,
                       fontFamily: "inherit",
                     }}
-                  >
-                    <UserRound size={10} />
-                    Assign speaker
-                  </button>
-                ) : null}
-              </div>
-              <span style={{ fontSize: 14, color: t.tx, lineHeight: 1.55 }}>{seg.sentence}</span>
+                  />
+                  {/* Move just this block to another speaker already in the meeting */}
+                  {existingSpeakers
+                    .filter((name) => name !== block.speaker)
+                    .map((name) => (
+                      <button
+                        key={name}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          assignBlock(blockIdx, name);
+                        }}
+                        title={`Move this block to ${name}`}
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "2px 7px",
+                          borderRadius: 5,
+                          border: `1px solid ${t.bd}`,
+                          background: t.bgC,
+                          color: t.tx,
+                        }}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                </div>
+              ) : (
+                <button
+                  onClick={() => openEditor(blockIdx)}
+                  title={
+                    block.speaker
+                      ? "Rename this speaker throughout the meeting"
+                      : "Name the speaker of this block"
+                  }
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: block.speaker ? t.tx : t.tx2,
+                    background: "transparent",
+                    border: "none",
+                    padding: 0,
+                    fontFamily: "inherit",
+                  }}
+                >
+                  {block.speaker ?? "Add speaker"}
+                </button>
+              )}
+
+              <button
+                onClick={() => onSeek(first)}
+                title="Play from here"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  fontSize: 12,
+                  fontVariantNumeric: "tabular-nums",
+                  color: t.tx2,
+                  background: "transparent",
+                  border: "none",
+                  padding: 0,
+                  fontFamily: "inherit",
+                }}
+              >
+                {formatDuration(block.beginMs)}
+                <Play size={11} fill="currentColor" />
+              </button>
             </div>
-          </div>
+
+            {/* What was said; each sentence seeks the audio */}
+            <p
+              style={{
+                margin: "0 0 0 30px",
+                padding: "10px 14px",
+                borderRadius: 8,
+                background: t.bgC,
+                fontSize: 14,
+                lineHeight: 1.6,
+                color: t.tx,
+              }}
+            >
+              {block.segments.map((seg) => (
+                <span
+                  key={seg.id}
+                  onClick={() => onSeek(seg)}
+                  title={formatDuration(seg.beginMs)}
+                  style={{
+                    borderRadius: 3,
+                    background: seg.id === activeId ? t.acL : "transparent",
+                    boxDecorationBreak: "clone",
+                    WebkitBoxDecorationBreak: "clone",
+                  }}
+                >
+                  {seg.sentence.trim()}{" "}
+                </span>
+              ))}
+            </p>
+          </section>
         );
       })}
     </div>
   );
+}
+
+/** "Speaker 2" to "S2"; a real name to its initials. */
+function speakerInitials(name: string): string {
+  const numbered = name.match(/^Speaker (\d+)$/);
+  if (numbered) return `S${numbered[1]}`;
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]!.toUpperCase())
+    .join("");
 }
 
 // ─── Summary Tab ───────────────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ Desktop companion app for the **HiDock P1** voice recorder. Import recordings ov
 
 ### Transcription and summaries
 - **Local Whisper**: transcribe on your Mac with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Base, Small or Turbo), with timestamps and no API key. Models download on first use.
+- **Speaker detection**: works out who is speaking, on your Mac, and shows the transcript as speaker turns. Rename "Speaker 1" once and it changes throughout the meeting.
 - **OpenAI transcription**: Whisper 1 or GPT Transcribe with an API key
 - **Summaries from five providers**: Claude through your local Claude Code login (no key), or the Anthropic, OpenAI, xAI (Grok) and Moonshot (Kimi) APIs
 
@@ -49,7 +50,7 @@ The device can talk to only one app at a time. Close or disconnect HiNotes in yo
 | State | Zustand |
 | Local DB | SQLite via `tauri-plugin-sql` |
 | USB | rusb / libusb (Jensen protocol) |
-| Local AI | whisper.cpp and the Claude Code CLI, run as subprocesses |
+| Local AI | whisper.cpp, sherpa-onnx (speaker detection) and the Claude Code CLI, run as subprocesses |
 
 ## Getting Started
 
@@ -60,6 +61,7 @@ The device can talk to only one app at a time. Close or disconnect HiNotes in yo
 - `xcode-select --install` (macOS)
 - `brew install libusb ffmpeg`
 - Optional, for local transcription: `brew install whisper-cpp`
+- Optional, for speaker detection: [uv](https://docs.astral.sh/uv/) (`brew install uv`); it fetches sherpa-onnx on first use
 - Optional, for summaries without an API key: [Claude Code](https://claude.com/claude-code), signed in
 
 ### Development

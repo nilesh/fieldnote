@@ -117,6 +117,8 @@ pub enum TranscriptionStage {
     PreparingAudio,
     /// Whisper is running; `percent` is reported for this stage.
     Transcribing,
+    /// Working out who speaks when; `percent` is reported for this stage.
+    DetectingSpeakers,
 }
 
 /// Called with each stage change and, while transcribing, each percentage.
@@ -178,23 +180,36 @@ async fn ensure_model(
     }
     progress(TranscriptionStage::DownloadingModel, None);
 
-    std::fs::create_dir_all(models_dir).map_err(|e| e.to_string())?;
-    let partial = models_dir.join(format!("{file_name}.part"));
+    download_file(&format!("{MODEL_BASE_URL}/{file_name}"), &path)
+        .await
+        .map_err(|e| {
+            format!(
+                "Could not download the Whisper model {file_name}. Check your internet \
+                 connection and free disk space (models are 150 to 600 MB). Details: {e}"
+            )
+        })?;
+    Ok(path)
+}
+
+/// Download `url` to `dest`, through a `.part` file so a failed download
+/// never leaves a truncated file in place.
+async fn download_file(url: &str, dest: &Path) -> Result<(), String> {
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let mut partial = dest.as_os_str().to_owned();
+    partial.push(".part");
+    let partial = PathBuf::from(partial);
 
     let mut curl = tokio::process::Command::new("/usr/bin/curl");
     curl.args(["--fail", "--location", "--silent", "--show-error", "--output"])
         .arg(&partial)
-        .arg(format!("{MODEL_BASE_URL}/{file_name}"));
+        .arg(url);
     if let Err(e) = run_tool(curl, "curl").await {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!(
-            "Could not download the Whisper model {file_name}. Check your internet \
-             connection and free disk space (models are 150 to 600 MB). Details: {e}"
-        ));
+        return Err(e);
     }
-
-    std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
-    Ok(path)
+    std::fs::rename(&partial, dest).map_err(|e| e.to_string())
 }
 
 /// Transcribe an audio file with whisper.cpp (`whisper-cli`) and return its
@@ -311,6 +326,192 @@ pub async fn transcribe_local(
         );
     };
     transcribe_with_whisper_cpp(&models_dir, &file_path, &model, language, &report).await
+}
+
+// ─── Speaker detection ────────────────────────────────────────────────────────
+
+/// A stretch of audio attributed to one speaker.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeakerTurn {
+    /// Seconds from the start of the recording.
+    pub start: f64,
+    pub end: f64,
+    /// Zero-based index of the voice; the same index is the same person.
+    pub speaker: u32,
+}
+
+const DIARIZE_SCRIPT: &str = include_str!("../resources/diarize.py");
+
+const SHERPA_RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
+const SEGMENTATION_ARCHIVE: &str = "sherpa-onnx-pyannote-segmentation-3-0";
+const SEGMENTATION_FILE: &str = "speaker-segmentation.onnx";
+const EMBEDDING_FILE: &str = "nemo_en_titanet_small.onnx";
+
+/// Return the two speaker-detection models, downloading them on first use
+/// (about 45 MB together).
+async fn ensure_speaker_models(
+    models_dir: &Path,
+    progress: ProgressFn<'_>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let segmentation = models_dir.join(SEGMENTATION_FILE);
+    let embedding = models_dir.join(EMBEDDING_FILE);
+    let explain = |e: String| {
+        format!(
+            "Could not download the speaker-detection models. Check your internet connection. \
+             Details: {e}"
+        )
+    };
+
+    if !embedding.is_file() {
+        progress(TranscriptionStage::DownloadingModel, None);
+        let url = format!("{SHERPA_RELEASES}/speaker-recongition-models/{EMBEDDING_FILE}");
+        download_file(&url, &embedding).await.map_err(explain)?;
+    }
+
+    if !segmentation.is_file() {
+        progress(TranscriptionStage::DownloadingModel, None);
+        // Published as an archive; only the model file inside it is kept.
+        let archive = models_dir.join(format!("{SEGMENTATION_ARCHIVE}.tar.bz2"));
+        let url = format!("{SHERPA_RELEASES}/speaker-segmentation-models/{SEGMENTATION_ARCHIVE}.tar.bz2");
+        download_file(&url, &archive).await.map_err(explain)?;
+
+        let mut tar = tokio::process::Command::new("/usr/bin/tar");
+        tar.arg("-xjf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(models_dir)
+            .arg(format!("{SEGMENTATION_ARCHIVE}/model.onnx"));
+        let extracted = run_tool(tar, "tar").await;
+        let _ = std::fs::remove_file(&archive);
+        extracted?;
+
+        let unpacked_dir = models_dir.join(SEGMENTATION_ARCHIVE);
+        std::fs::rename(unpacked_dir.join("model.onnx"), &segmentation).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir(&unpacked_dir);
+    }
+
+    Ok((segmentation, embedding))
+}
+
+/// Work out who speaks when, using sherpa-onnx run through `uv`. The first
+/// run also lets `uv` fetch the Python packages it needs.
+pub async fn detect_speakers(
+    models_dir: &Path,
+    file_path: &str,
+    progress: ProgressFn<'_>,
+) -> Result<Vec<SpeakerTurn>, String> {
+    let uv = find_tool("uv").ok_or_else(|| {
+        "Speaker detection needs uv. Install it with: brew install uv".to_string()
+    })?;
+    let ffmpeg = find_tool("ffmpeg")
+        .ok_or_else(|| "ffmpeg is not installed. Install it with: brew install ffmpeg".to_string())?;
+
+    let audio = std::fs::canonicalize(file_path)
+        .ok()
+        .filter(|p| p.is_file())
+        .ok_or_else(|| format!("Audio file not found: {file_path}"))?;
+    let mut ffmpeg_input = std::ffi::OsString::from("file:");
+    ffmpeg_input.push(&audio);
+
+    let (segmentation, embedding) = ensure_speaker_models(models_dir, progress).await?;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let work_dir = std::env::temp_dir().join(format!("fieldnote-speakers-{nanos}"));
+    std::fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
+
+    let result = async {
+        progress(TranscriptionStage::PreparingAudio, None);
+        let wav = work_dir.join("audio.wav");
+        let mut convert = tokio::process::Command::new(ffmpeg);
+        convert
+            .args(["-y", "-protocol_whitelist", "file", "-i"])
+            .arg(&ffmpeg_input)
+            .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+            .arg(&wav);
+        run_tool(convert, "ffmpeg").await?;
+
+        let script = work_dir.join("diarize.py");
+        std::fs::write(&script, DIARIZE_SCRIPT).map_err(|e| e.to_string())?;
+
+        progress(TranscriptionStage::DetectingSpeakers, Some(0));
+        let mut child = tokio::process::Command::new(uv)
+            .args(["run", "--no-project", "--quiet"])
+            .args(["--with", "sherpa-onnx", "--with", "numpy", "python"])
+            .arg(&script)
+            .arg(&segmentation)
+            .arg(&embedding)
+            .arg(&wav)
+            .current_dir(&work_dir)
+            .env("PATH", child_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to run uv: {e}"))?;
+
+        // Progress arrives on stderr while the turns are collected from stdout.
+        let stderr = child.stderr.take().ok_or("uv stderr unavailable")?;
+        let mut stdout = child.stdout.take().ok_or("uv stdout unavailable")?;
+        let reader = tokio::spawn(async move {
+            let mut out = Vec::new();
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut stdout, &mut out).await;
+            out
+        });
+
+        let mut lines = BufReader::new(stderr).lines();
+        let mut tail: Vec<String> = Vec::new();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(percent) = line.strip_prefix("progress ").and_then(|p| p.trim().parse::<u8>().ok()) {
+                progress(TranscriptionStage::DetectingSpeakers, Some(percent.min(100)));
+            } else if !line.trim().is_empty() {
+                if tail.len() == 4 {
+                    tail.remove(0);
+                }
+                tail.push(line);
+            }
+        }
+
+        let status = child.wait().await.map_err(|e| format!("Failed to run uv: {e}"))?;
+        let output = reader.await.map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!(
+                "Speaker detection failed (exit code {}): {}",
+                status.code().unwrap_or(-1),
+                tail.join(" | ")
+            ));
+        }
+        serde_json::from_slice::<Vec<SpeakerTurn>>(&output)
+            .map_err(|e| format!("Unreadable speaker-detection output: {e}"))
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&work_dir);
+    result
+}
+
+/// Tauri command: local speaker detection for an audio file.
+#[tauri::command]
+pub async fn detect_speakers_local(
+    app: tauri::AppHandle,
+    file_path: String,
+) -> Result<Vec<SpeakerTurn>, String> {
+    let models_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let emitter = app.clone();
+    let path_for_events = file_path.clone();
+    let report = move |stage: TranscriptionStage, percent: Option<u8>| {
+        let _ = emitter.emit(
+            "transcription-progress",
+            serde_json::json!({ "filePath": path_for_events, "stage": stage, "percent": percent }),
+        );
+    };
+    detect_speakers(&models_dir, &file_path, &report).await
 }
 
 // ─── Summaries ────────────────────────────────────────────────────────────────

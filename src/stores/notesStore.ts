@@ -19,6 +19,7 @@ interface NotesState {
   loadTranscriptions: (noteId: string) => Promise<void>;
   setTranscriptions: (noteId: string, segments: Omit<TranscriptionSegment, "id">[]) => Promise<void>;
   updateSegmentSpeaker: (noteId: string, segmentId: string, speaker: string | null) => Promise<void>;
+  renameSpeaker: (noteId: string, from: string, to: string | null) => Promise<void>;
   loadSummary: (noteId: string) => Promise<void>;
   setSummary: (summary: Omit<Summary, "id">) => Promise<void>;
   loadActionItems: (noteId: string) => Promise<void>;
@@ -69,6 +70,18 @@ export const useNotesStore = create<NotesState>((set, _get) => ({
   loadTranscriptions: async (noteId) => {
     const segments = await db.getTranscriptions(noteId);
     set((s) => ({ transcriptions: { ...s.transcriptions, [noteId]: segments } }));
+  },
+
+  renameSpeaker: async (noteId, from, to) => {
+    await db.renameSpeaker(noteId, from, to);
+    set((s) => ({
+      transcriptions: {
+        ...s.transcriptions,
+        [noteId]: (s.transcriptions[noteId] ?? []).map((seg) =>
+          seg.speaker === from ? { ...seg, speaker: to } : seg
+        ),
+      },
+    }));
   },
 
   updateSegmentSpeaker: async (noteId, segmentId, speaker) => {
