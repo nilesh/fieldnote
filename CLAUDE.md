@@ -37,14 +37,42 @@ Both directions use the same packet structure:
 - Bulk IN endpoint: 0x82
 
 ### Command IDs
-- QUERY_DEVICE_INFO = 1
-- QUERY_FILE_LIST = 4
-- TRANSFER_FILE = 5
-- QUERY_FILE_COUNT = 6
-- DELETE_FILE = 7
-- GET_FILE_BLOCK = 13 (not used: after TRANSFER_FILE the device streams the whole file as CMD 5 packets; sending 13 mid-download makes the next session's first command time out)
-- FACTORY_RESET = 61451
-- GET_BATTERY_STATUS = 4100
+Implemented in `usb.rs`: QUERY_DEVICE_INFO = 1, QUERY_FILE_LIST = 4, TRANSFER_FILE = 5, QUERY_FILE_COUNT = 6, DELETE_FILE = 7, plus the read-only status queries 2, 11, 16, 29, 31, 4099, 4100, 4103 and 4106 (`UsbSession::get_status`).
+GET_FILE_BLOCK = 13 is not used: after TRANSFER_FILE the device streams the whole file as CMD 5 packets; sending 13 mid-download makes the next session's first command time out.
+
+### Commands not yet implemented
+From the HiNotes web app script (`/assets/js/index-*.js`, 29 Nov 2026) and a live WebUSB capture on a P1 with firmware 1.4.7. All integers big-endian; an empty request body unless noted. "ok/fail" replies are one byte, 0 = success.
+
+| ID | Name | Request body | Reply body |
+|---|---|---|---|
+| 2 | QUERY_DEVICE_TIME | | 7 bytes BCD `YYYYMMDDhhmmss` (all zero = unknown) |
+| 3 | SET_DEVICE_TIME | 7 bytes BCD | ok/fail. HiNotes sets the clock on every connect |
+| 11 | GET_SETTINGS | | byte 3 autoRecord (1 = on), 7 autoPlay, 11 notification, 15 bluetoothTone (1 = off), 19 recordOnVibe. Seen on the P1: 20 bytes, every slot `02` (injecting it into a live HiNotes session got no reply) |
+| 12 | SET_SETTINGS | zero-filled up to the same byte index, then 1 = on / 2 = off (bluetoothTone: 2 = on / 1 = off) | ok/fail |
+| 16 | READ_CARD_INFO | | u32 free, u32 capacity (MiB), u32 status. Seen: 51136 / 59648 / 0x900. HiNotes names the first field "used", but capacity minus it matched the total size of the recordings |
+| 17 | FORMAT_CARD | `01 02 03 04` | ok/fail. Destructive |
+| 18 | GET_RECORDING_FILE | | file name being recorded, empty when idle |
+| 19 | RESTORE_FACTORY_SETTINGS | `01 02 03 04` | ok/fail. Destructive |
+| 20 | SCHEDULE_INFO | per meeting: 8-byte start, 8-byte end, 2 zero bytes, 34 bytes of shortcut key codes | ok/fail |
+| 28 | SEND_KEY_CODE | 2 bytes. `02 03` = stop recording; `01 04` used around live sessions (meaning unconfirmed) | ok/fail |
+| 29 | GET_RECORDING_STATUS | | empty when idle; else type (0 recording, else whisper), name length + name, u16 duration, sample count + level samples |
+| 30 | SET_RECORDING_QUALITY | `00 00 00 q`: 1 = high, 0 = normal (2 on P1 firmware below 1.4.6) | ok/fail |
+| 31 | GET_RECORDING_QUALITY | | u32: 0 or 2 = normal, else high. Seen: 1 |
+| 32 / 33 / 34 | REALTIME read setting / control / transfer | control: `00 00 00 op 00 00 00 arg`, op 1 start, 2 pause, 0 stop | transfer: u32 rest, u32 muted, audio data |
+| 4097 | BLUETOOTH_SCAN | | u16 count, then per device u16 name length, name, 6-byte MAC |
+| 4098 | BLUETOOTH_CMD | `00` + MAC connect, `01` disconnect, `03` + MAC reconnect | ok/fail |
+| 4099 | BLUETOOTH_STATUS | | byte 0: 1 disconnected, 2 scanning, 3 connecting, else connected + u16 name length, name, MAC |
+| 4100 | GET_BATTERY_STATUS | | status (0 idle, 1 charging, 2 full), percent, u32 voltage in microvolts. Seen: `02 64 00403198` |
+| 4101 | BT_SCAN | `01 n` start, `00 00` stop | ok/fail |
+| 4102 | BT_DEV_LIST | | scan results with RSSI and class of device |
+| 4103 | BT_GET_PAIRED_DEV_LIST | | u16 count, then u16 name length, name, 6-byte MAC, 1-byte sequence |
+| 4104 | BT_REMOVE_PAIRED_DEV | `00` | ok/fail |
+| 4105 / 4106 | SET / GET_AUDIO_INPUT_DEV | set: `00 00 00 d` | get: u32, 0 = Bluetooth mic, else built-in mic |
+| 8, 9, 22-25 | Firmware, tone and UAC updates | | Leave to HiNotes |
+| 61451 | FACTORY_RESET | | Destructive |
+
+HiNotes polls once a second while connected: 29, 6, 4099, 4106; battery (4100) about every 10 s; card info every 5 min.
+Diagnostic for read-only queries: `cargo run --example usb_query` from `src-tauri/`.
 
 ### Device Info Response
 - Bytes 0-3: u32 BE version number (display as bytes[1].bytes[2].bytes[3])

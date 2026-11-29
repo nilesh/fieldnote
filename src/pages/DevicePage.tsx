@@ -12,7 +12,12 @@ import { formatDuration, cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ToolbarTitle, ToolbarActions, StatusText } from "@/components/Toolbar";
 import { deviceLabel } from "@/components/Layout";
+import DeviceStatusBar, { type DeviceStatus } from "@/components/DeviceStatusBar";
+import hidockP1Image from "@/assets/hidock-p1.png";
 import type { NoteState } from "@/types";
+
+// How often the device status strip is refreshed while connected.
+const STATUS_REFRESH_MS = 5_000;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -80,6 +85,7 @@ export default function DevicePage() {
   const navigate = useNavigate();
 
   const [deviceInfo, setDeviceInfo] = useState<UsbDeviceInfo | null>(null);
+  const [status, setStatus] = useState<DeviceStatus | null>(null);
   const [files, setFiles] = useState<DisplayFile[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scanning, setScanning] = useState(false);
@@ -112,6 +118,7 @@ export default function DevicePage() {
     setSelected(new Set());
     setImportResults({});
     setDeviceInfo(null);
+    setStatus(null);
 
     try {
       const [info, rawFiles] = await invoke<[UsbDeviceInfo, UsbFileEntry[]]>("usb_connect_and_scan");
@@ -146,6 +153,29 @@ export default function DevicePage() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleRefresh = () => handleConnect();
+
+  // ── Device status ───────────────────────────────────────────────────────────
+  // Read-only snapshot (battery, storage, recording state...), refreshed while
+  // the device is connected. Paused during a transfer, which needs the link.
+  const statusActive = deviceInfo !== null && !scanning && !importing;
+  useEffect(() => {
+    if (!statusActive) return;
+    let cancelled = false;
+    const refresh = () =>
+      invoke<DeviceStatus>("usb_get_status")
+        .then((next) => {
+          if (!cancelled) setStatus(next);
+        })
+        .catch(() => {
+          // Keep the last snapshot; the next refresh may succeed.
+        });
+    refresh();
+    const timer = setInterval(refresh, STATUS_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [statusActive]);
 
   // ── Selection helpers ───────────────────────────────────────────────────────
   const toggleFile = (name: string) =>
@@ -227,7 +257,8 @@ export default function DevicePage() {
   };
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden" style={{ color: t.tx, background: t.cCt }}>
+    <div className="flex min-w-0 flex-1 overflow-hidden" style={{ color: t.tx, background: t.cCt }}>
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <ToolbarTitle
         title={connected ? deviceLabel(deviceInfo.model) : "HiDock"}
         subtitle={
@@ -552,6 +583,38 @@ export default function DevicePage() {
           </div>
         </div>
       )}
+    </div>
+
+      {/* Inspector: the device itself, with what it reports */}
+      <aside
+        aria-label="Device details"
+        className="flex w-[264px] shrink-0 flex-col overflow-y-auto"
+        style={{ background: t.cLs, borderLeft: `1px solid ${t.cLn}` }}
+      >
+        <div className="flex flex-col items-center gap-3 px-5 pb-4 pt-6">
+          <img
+            src={hidockP1Image}
+            alt="HiDock P1"
+            draggable={false}
+            className="h-[260px] w-auto"
+            style={{ opacity: connected ? 1 : 0.45, filter: `drop-shadow(${t.shL.split(",")[0]})` }}
+          />
+          <div className="text-center">
+            <div className="text-[15px] font-bold">
+              {connected ? deviceLabel(deviceInfo.model) : "HiDock P1"}
+            </div>
+            <div className="mt-0.5 text-[12px]" style={{ color: t.tx2 }}>
+              {connected ? `Firmware ${deviceInfo.versionCode}` : "Not connected"}
+            </div>
+            {connected && (
+              <div className="mt-0.5 select-text font-mono text-[11px]" style={{ color: t.tx2 }}>
+                {deviceInfo.sn}
+              </div>
+            )}
+          </div>
+        </div>
+        {connected && status && <DeviceStatusBar status={status} />}
+      </aside>
     </div>
   );
 }

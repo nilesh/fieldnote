@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::AppHandle;
 use tauri::Manager;
 use tauri::Emitter;
-use crate::usb::{self, UsbSession, UsbDeviceInfo, FileEntry};
+use crate::usb::{self, UsbSession, UsbDeviceInfo, FileEntry, DeviceStatus};
 
 /// Global USB session — kept alive so we don't have to re-claim the interface
 /// (which races with accessoryd on macOS) for every operation.
@@ -117,6 +117,14 @@ pub async fn usb_connect_and_scan() -> Result<(UsbDeviceInfo, Vec<FileEntry>), S
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Read the device's status (battery, storage, clock, recording, Bluetooth).
+#[tauri::command]
+pub async fn usb_get_status() -> Result<DeviceStatus, String> {
+    tokio::task::spawn_blocking(|| with_session(|s| s.get_status()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Download a file from the connected HiDock device.

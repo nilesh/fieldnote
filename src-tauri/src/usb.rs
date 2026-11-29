@@ -76,6 +76,19 @@ const CMD_QUERY_FILE_COUNT:  u16 = 6;
 const CMD_QUERY_FILE_LIST:   u16 = 4;
 const CMD_TRANSFER_FILE:     u16 = 5;
 const CMD_DELETE_FILE:       u16 = 7;
+// Read-only status queries
+const CMD_QUERY_DEVICE_TIME:      u16 = 2;
+const CMD_GET_SETTINGS:           u16 = 11;
+const CMD_READ_CARD_INFO:         u16 = 16;
+const CMD_GET_RECORDING_STATUS:   u16 = 29;
+const CMD_GET_RECORDING_QUALITY:  u16 = 31;
+const CMD_BLUETOOTH_STATUS:       u16 = 4099;
+const CMD_GET_BATTERY_STATUS:     u16 = 4100;
+const CMD_BT_GET_PAIRED_DEV_LIST: u16 = 4103;
+const CMD_GET_AUDIO_INPUT_DEV:    u16 = 4106;
+
+/// How long to wait for the reply to a status query.
+const STATUS_TIMEOUT_MS: u64 = 1_500;
 
 // ─── Known VIDs / PIDs ────────────────────────────────────────────────────────
 const VID_HIDOCK:  u16 = 0x10D6;
@@ -135,6 +148,186 @@ pub struct FileEntry {
     pub name: String,
     pub size: u32,
     pub signature: String,
+}
+
+// ─── Device status types ──────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryStatus {
+    /// "idle" (on battery), "charging" or "full".
+    pub state: String,
+    pub percent: u8,
+    pub voltage_microvolts: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageInfo {
+    pub used_mib: u32,
+    pub capacity_mib: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingStatus {
+    pub recording: bool,
+    /// "recording" or "whisper" while recording.
+    pub kind: Option<String>,
+    pub file_name: Option<String>,
+    pub duration_seconds: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BluetoothStatus {
+    /// "disconnected", "scanning", "connecting" or "connected".
+    pub state: String,
+    pub name: Option<String>,
+    pub mac: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedDevice {
+    pub name: String,
+    pub mac: String,
+}
+
+/// The device's on/off switches. `None` where the firmware's reply is too
+/// short to include that switch.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettings {
+    pub auto_record: Option<bool>,
+    pub auto_play: Option<bool>,
+    pub notification: Option<bool>,
+    pub bluetooth_tone: Option<bool>,
+    pub record_on_vibe: Option<bool>,
+}
+
+/// Snapshot of everything the device reports about itself. Each field is
+/// `None` when the device did not answer that query (older firmware, or a
+/// model without the feature).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStatus {
+    pub battery: Option<BatteryStatus>,
+    pub storage: Option<StorageInfo>,
+    /// Device clock as "YYYY-MM-DD hh:mm:ss", in the device's local time.
+    pub device_time: Option<String>,
+    pub recording: Option<RecordingStatus>,
+    /// "normal" or "high".
+    pub recording_quality: Option<String>,
+    pub bluetooth: Option<BluetoothStatus>,
+    pub paired_devices: Option<Vec<PairedDevice>>,
+    /// "bluetooth" (earphone mic) or "built-in".
+    pub audio_input: Option<String>,
+    pub settings: Option<DeviceSettings>,
+}
+
+fn be_u32(b: &[u8]) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?))
+}
+
+fn format_mac(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join("-")
+}
+
+fn parse_battery(b: &[u8]) -> Option<BatteryStatus> {
+    let state = match *b.first()? {
+        0 => "idle",
+        1 => "charging",
+        _ => "full",
+    };
+    Some(BatteryStatus {
+        state: state.to_string(),
+        percent: *b.get(1)?,
+        voltage_microvolts: be_u32(b.get(2..)?).unwrap_or(0),
+    })
+}
+
+fn parse_storage(b: &[u8]) -> Option<StorageInfo> {
+    // The first field is the free space, despite HiNotes naming it "used".
+    let free_mib = be_u32(b)?;
+    let capacity_mib = be_u32(b.get(4..)?)?;
+    Some(StorageInfo { used_mib: capacity_mib.saturating_sub(free_mib), capacity_mib })
+}
+
+/// Seven BCD bytes `YYYYMMDDhhmmss`; all zero means the clock is not set.
+fn parse_device_time(b: &[u8]) -> Option<String> {
+    let d: String = b.get(..7)?.iter().map(|x| format!("{x:02x}")).collect();
+    if d.chars().all(|c| c == '0') || !d.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!(
+        "{}-{}-{} {}:{}:{}",
+        &d[0..4], &d[4..6], &d[6..8], &d[8..10], &d[10..12], &d[12..14]
+    ))
+}
+
+fn parse_recording_status(b: &[u8]) -> RecordingStatus {
+    let idle = RecordingStatus { recording: false, kind: None, file_name: None, duration_seconds: 0 };
+    let (Some(&kind), Some(&name_len)) = (b.first(), b.get(1)) else { return idle };
+    let name_end = 2 + name_len as usize;
+    let Some(name) = b.get(2..name_end) else { return idle };
+    let duration = b
+        .get(name_end..name_end + 2)
+        .map(|d| u16::from_be_bytes([d[0], d[1]]))
+        .unwrap_or(0);
+    RecordingStatus {
+        recording: true,
+        kind: Some(if kind == 0 { "recording" } else { "whisper" }.to_string()),
+        file_name: Some(String::from_utf8_lossy(name).trim_end_matches('\0').to_string()),
+        duration_seconds: duration,
+    }
+}
+
+fn parse_bluetooth_status(b: &[u8]) -> BluetoothStatus {
+    let simple = |state: &str| BluetoothStatus { state: state.to_string(), name: None, mac: None };
+    match b.first() {
+        None | Some(1) => simple("disconnected"),
+        Some(2) => simple("scanning"),
+        Some(3) => simple("connecting"),
+        Some(_) => {
+            let name_len = b.get(1..3).map(|l| u16::from_be_bytes([l[0], l[1]]) as usize).unwrap_or(0);
+            let name = b.get(3..3 + name_len).map(|n| String::from_utf8_lossy(n).to_string());
+            let mac = b.get(3 + name_len..9 + name_len).map(format_mac);
+            BluetoothStatus { state: "connected".to_string(), name, mac }
+        }
+    }
+}
+
+/// One switch per 4-byte slot, in the slot's last byte: 1 = on, 2 = off.
+/// The Bluetooth tone is the exception: 1 means off.
+fn parse_settings(b: &[u8]) -> DeviceSettings {
+    let on = |i: usize| b.get(i).map(|&v| v == 1);
+    DeviceSettings {
+        auto_record: on(3),
+        auto_play: on(7),
+        notification: on(11),
+        bluetooth_tone: b.get(15).map(|&v| v != 1),
+        record_on_vibe: on(19),
+    }
+}
+
+/// u16 count, then per device: u16 name length, name, 6-byte MAC, 1-byte sequence.
+fn parse_paired_devices(b: &[u8]) -> Vec<PairedDevice> {
+    let mut out = Vec::new();
+    let Some(count) = b.get(..2).map(|c| u16::from_be_bytes([c[0], c[1]])) else { return out };
+    let mut pos = 2;
+    for _ in 0..count {
+        let Some(len) = b.get(pos..pos + 2).map(|l| u16::from_be_bytes([l[0], l[1]]) as usize) else { break };
+        pos += 2;
+        let (Some(name), Some(mac)) = (b.get(pos..pos + len), b.get(pos + len..pos + len + 6)) else { break };
+        pos += len + 7;
+        let name = String::from_utf8_lossy(name).to_string();
+        // Empty slots are padded with 'U' (0x55).
+        if !name.is_empty() && !name.chars().all(|c| c == 'U') {
+            out.push(PairedDevice { name, mac: format_mac(mac) });
+        }
+    }
+    out
 }
 
 // ─── Packet encoding ──────────────────────────────────────────────────────────
@@ -330,7 +523,67 @@ impl UsbSession {
         self.recv_packet(timeout_ms)
     }
 
+    /// Send a command and wait for the reply that carries the same command
+    /// ID, discarding any other packet that arrives first (for example a
+    /// late reply to an earlier query that timed out).
+    fn request(&mut self, cmd: u16, body: &[u8], timeout_ms: u64) -> Result<Vec<u8>, String> {
+        let seq = self.next_seq();
+        self.write_packet(cmd, seq, body)?;
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("No reply to command {cmd}"));
+            }
+            let pkt = self.recv_packet(left.as_millis() as u64)?;
+            if pkt.id == cmd {
+                return Ok(pkt.body);
+            }
+        }
+    }
+
     // ── Protocol commands ────────────────────────────────────────────────────
+
+    /// Read the device's status: battery, storage, clock, recording state,
+    /// recording quality, Bluetooth and audio input. Read-only. Fails only
+    /// when the device answers none of the queries.
+    pub fn get_status(&mut self) -> Result<DeviceStatus, String> {
+        let mut ask = |cmd: u16| self.request(cmd, &[], STATUS_TIMEOUT_MS).ok();
+
+        let status = DeviceStatus {
+            battery: ask(CMD_GET_BATTERY_STATUS).and_then(|b| parse_battery(&b)),
+            storage: ask(CMD_READ_CARD_INFO).and_then(|b| parse_storage(&b)),
+            device_time: ask(CMD_QUERY_DEVICE_TIME).and_then(|b| parse_device_time(&b)),
+            recording: ask(CMD_GET_RECORDING_STATUS).map(|b| parse_recording_status(&b)),
+            recording_quality: ask(CMD_GET_RECORDING_QUALITY)
+                .and_then(|b| be_u32(&b))
+                .map(|q| if q == 0 || q == 2 { "normal" } else { "high" }.to_string()),
+            bluetooth: ask(CMD_BLUETOOTH_STATUS).map(|b| parse_bluetooth_status(&b)),
+            paired_devices: ask(CMD_BT_GET_PAIRED_DEV_LIST).map(|b| parse_paired_devices(&b)),
+            audio_input: ask(CMD_GET_AUDIO_INPUT_DEV)
+                .and_then(|b| be_u32(&b))
+                .map(|d| if d == 0 { "bluetooth" } else { "built-in" }.to_string()),
+            settings: ask(CMD_GET_SETTINGS).filter(|b| b.len() >= 4).map(|b| parse_settings(&b)),
+        };
+
+        let answered = status.battery.is_some()
+            || status.storage.is_some()
+            || status.device_time.is_some()
+            || status.recording.is_some()
+            || status.bluetooth.is_some();
+        if answered {
+            Ok(status)
+        } else {
+            Err("The device did not answer any status query".to_string())
+        }
+    }
+
+    /// Send one command and return the reply's command ID and body. For
+    /// exploring device commands that do not have a typed wrapper yet.
+    pub fn query(&mut self, cmd: u16, body: &[u8], timeout_ms: u64) -> Result<(u16, Vec<u8>), String> {
+        let pkt = self.transact(cmd, body, timeout_ms)?;
+        Ok((pkt.id, pkt.body))
+    }
 
     pub fn get_device_info(&mut self) -> Result<UsbDeviceInfo, String> {
         let pkt = self.transact(CMD_QUERY_DEVICE_INFO, &[], 5_000)?;
