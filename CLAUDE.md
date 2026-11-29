@@ -37,7 +37,7 @@ Both directions use the same packet structure:
 - Bulk IN endpoint: 0x82
 
 ### Command IDs
-Implemented in `usb.rs`: QUERY_DEVICE_INFO = 1, QUERY_FILE_LIST = 4, TRANSFER_FILE = 5, QUERY_FILE_COUNT = 6, DELETE_FILE = 7, plus the read-only status queries 2, 11, 16, 29, 31, 4099, 4100, 4103 and 4106 (`UsbSession::get_status`). Also implemented and tested on a P1: 3 (set time), 12 (auto-record and record-on-vibe switches), 30 (quality), 4101/4102 (scan). Implemented but not yet run on a device: 4098 connect/disconnect, 4104 clear paired, 19 factory reset. Diagnostic: `cargo run --example usb_control`.
+Implemented in `usb.rs`: QUERY_DEVICE_INFO = 1, QUERY_FILE_LIST = 4, TRANSFER_FILE = 5, QUERY_FILE_COUNT = 6, DELETE_FILE = 7, plus the read-only status queries 2, 11, 16, 29, 31, 4099, 4100, 4103 and 4106 (`UsbSession::get_status`). Also implemented and tested on a P1: 3 (set time), 12 (auto-record and record-on-vibe switches), 30 (quality), 4101/4102 (scan). 4098 reconnect to a paired device also works (connected to earphones from the BlueCatch dialog). Implemented but not yet run on a device: 4098 disconnect, 4104 clear paired, 19 factory reset. Diagnostic: `cargo run --example usb_control`.
 GET_FILE_BLOCK = 13 is not used: after TRANSFER_FILE the device streams the whole file as CMD 5 packets; sending 13 mid-download makes the next session's first command time out.
 
 ### Commands not yet implemented
@@ -63,7 +63,7 @@ From the HiNotes web app script (`/assets/js/index-*.js`, 29 Nov 2026) and a liv
 | 4098 | BLUETOOTH_CMD | `00` + MAC connect, `01` disconnect, `03` + MAC reconnect | ok/fail |
 | 4099 | BLUETOOTH_STATUS | | byte 0: 1 disconnected, 2 scanning, 3 connecting, else connected + u16 name length, name, MAC |
 | 4100 | GET_BATTERY_STATUS | | status (0 idle, 1 charging, 2 full), percent, u32 voltage in microvolts. Seen: `02 64 00403198` |
-| 4101 | BT_SCAN | `01 n` start, `00 00` stop | ok/fail |
+| 4101 | BT_SCAN | `01 n` start, `00 00` stop | ok/fail. The P1 refuses to start a scan while earphones are connected |
 | 4102 | BT_DEV_LIST | | scan results with RSSI and class of device |
 | 4103 | BT_GET_PAIRED_DEV_LIST | | u16 count, then u16 name length, name, 6-byte MAC, 1-byte sequence |
 | 4104 | BT_REMOVE_PAIRED_DEV | `00` | ok/fail |

@@ -51,6 +51,18 @@ export default function BlueCatchDialog({ open, onClose, status, onChanged }: Pr
   const pairedMacs = new Set(paired.map((d) => d.mac));
   const bluetooth = status?.bluetooth;
   const connectedMac = bluetooth?.state === "connected" ? bluetooth.mac : null;
+  // The device refuses to scan while earphones are connected, so scanning
+  // waits until they are disconnected.
+  const isConnected = connectedMac !== null;
+  const connectedRef = useRef(isConnected);
+  connectedRef.current = isConnected;
+
+  useEffect(() => {
+    if (isConnected) {
+      setNearby([]);
+      setError(null);
+    }
+  }, [isConnected]);
 
   useEffect(() => {
     if (!open) return;
@@ -60,7 +72,7 @@ export default function BlueCatchDialog({ open, onClose, status, onChanged }: Pr
 
     (async () => {
       while (!cancelled) {
-        if (pausedRef.current) {
+        if (pausedRef.current || connectedRef.current) {
           await new Promise((r) => setTimeout(r, 500));
           continue;
         }
@@ -76,7 +88,8 @@ export default function BlueCatchDialog({ open, onClose, status, onChanged }: Pr
             return [...merged.values()];
           });
         } catch (err) {
-          if (!cancelled) setError(String(err));
+          // A scan that fails because earphones have just connected is expected.
+          if (!cancelled && !connectedRef.current) setError(String(err));
           await new Promise((r) => setTimeout(r, 2000));
         }
       }
@@ -114,7 +127,7 @@ export default function BlueCatchDialog({ open, onClose, status, onChanged }: Pr
     "group flex h-11 items-center gap-3 rounded-md px-2 text-[13px] hover:bg-black/5 dark:hover:bg-white/5";
 
   const row = (device: PairedDevice, isPaired: boolean, audio: boolean) => {
-    const isConnected = connectedMac !== null && connectedMac === device.mac;
+    const isThisConnected = connectedMac === device.mac;
     return (
       <li key={device.mac} className={rowClass}>
         {audio ? (
@@ -128,7 +141,7 @@ export default function BlueCatchDialog({ open, onClose, status, onChanged }: Pr
             <Loader2 size={13} className="animate-spin" />
             Connecting…
           </span>
-        ) : isConnected ? (
+        ) : isThisConnected ? (
           <>
             <span className="text-[12px] group-hover:hidden" style={{ color: t.ok }}>
               Connected
@@ -170,13 +183,19 @@ export default function BlueCatchDialog({ open, onClose, status, onChanged }: Pr
 
         <div className="flex items-center justify-between text-[12px]" style={{ color: t.tx2 }}>
           <span className="font-semibold">Nearby Devices</span>
-          <span className="flex items-center gap-1.5">
-            <Loader2 size={12} className="animate-spin" />
-            Searching…
-          </span>
+          {!isConnected && (
+            <span className="flex items-center gap-1.5">
+              <Loader2 size={12} className="animate-spin" />
+              Searching…
+            </span>
+          )}
         </div>
         <ul className="m-0 min-h-[96px] list-none p-0">
-          {visibleNearby.length === 0 ? (
+          {isConnected ? (
+            <li className="px-2 py-3 text-[12px]" style={{ color: t.tx2 }}>
+              Disconnect the current earphones to search for other devices.
+            </li>
+          ) : visibleNearby.length === 0 ? (
             <li className="px-2 py-3 text-[12px]" style={{ color: t.tx2 }}>
               Put your earphones in pairing mode. They will appear here.
             </li>
