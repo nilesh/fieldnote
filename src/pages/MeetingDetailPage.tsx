@@ -14,11 +14,20 @@ import {
 } from "lucide-react";
 import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { listen } from "@tauri-apps/api/event";
+import ActivityProgress, { type Activity } from "@/components/ActivityProgress";
+
+/** Payload of the backend's "transcription-progress" event. */
+interface TranscriptionProgress {
+  stage: "downloadingModel" | "preparingAudio" | "transcribing";
+  percent: number | null;
+}
+import { Button } from "@/components/ui/button";
 import { useThemeStore } from "@/stores/themeStore";
 import { formatDuration, formatDateTime } from "@/lib/utils";
 import { transcribeFile, transcriptionBlocker, toTranscriptionSegments } from "@/lib/api/transcribe";
 import { summarize } from "@/lib/api/summarize";
-import { getProvider, getProviderApiKey, isProviderReady } from "@/lib/models";
+import { getProvider, getProviderApiKey, isProviderReady, isLocalTranscription } from "@/lib/models";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import ReactMarkdown from "react-markdown";
@@ -57,6 +66,7 @@ export default function MeetingDetailPage() {
   const [activeTab, setActiveTab] = useState<Tab>("transcript");
   const [processing, setProcessing] = useState<"transcribing" | "summarizing" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activity, setActivity] = useState<Activity | null>(null);
   const [activeSegmentIdx, setActiveSegmentIdx] = useState<number>(-1);
 
   // Audio player
@@ -66,6 +76,17 @@ export default function MeetingDetailPage() {
   const [currentMs, setCurrentMs] = useState(0);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioDurationMs, setAudioDurationMs] = useState(0);
+
+  // Notes imported before durations were computed correctly hold an estimate
+  // that can be several times off. Once the audio reports its real length,
+  // store that instead.
+  useEffect(() => {
+    if (!note || audioDurationMs <= 0) return;
+    const stored = note.durationMs ?? 0;
+    if (Math.abs(stored - audioDurationMs) > Math.max(2000, audioDurationMs * 0.02)) {
+      updateNote(note.id, { durationMs: Math.round(audioDurationMs) });
+    }
+  }, [note?.id, note?.durationMs, audioDurationMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Speaker color map
   const speakerColors = useMemo(() => {
@@ -166,13 +187,29 @@ export default function MeetingDetailPage() {
     }
     setError(null);
     setProcessing("transcribing");
+    const startedAt = Date.now();
+    const show = (label: string, percent: number | null = null) =>
+      setActivity({ label, percent, startedAt });
+    show("Preparing audio");
     await updateNote(id, { state: "transcribing" });
+
+    // Local Whisper reports its stage and percentage as it runs.
+    const stopListening = await listen<TranscriptionProgress>("transcription-progress", (event) => {
+      const { stage, percent } = event.payload;
+      if (stage === "downloadingModel") show("Downloading the Whisper model (first use only)");
+      else if (stage === "preparingAudio") show("Preparing audio");
+      else show("Transcribing", percent ?? 0);
+    });
     try {
       let audioPath = note.filePath;
       let audioFilename = note.filename;
       if (note.filename.endsWith(".hda")) {
         audioPath = await invoke<string>("convert_hda_to_mp3", { filePath: note.filePath });
         audioFilename = note.filename.replace(/\.hda$/i, ".mp3");
+      }
+      if (!isLocalTranscription(settings.transcriptionModel)) {
+        // The OpenAI API gives no progress while it works.
+        show("Transcribing with OpenAI");
       }
       const whisperSegments = await transcribeFile(settings, audioPath, audioFilename);
       const segs = toTranscriptionSegments(id, whisperSegments, settings.transcriptionModel);
@@ -182,6 +219,8 @@ export default function MeetingDetailPage() {
       setError(String(e));
       await updateNote(id, { state: "error" });
     } finally {
+      stopListening();
+      setActivity(null);
       setProcessing(null);
     }
   };
@@ -195,6 +234,12 @@ export default function MeetingDetailPage() {
     }
     setError(null);
     setProcessing("summarizing");
+    // No provider reports progress for a summary, so this shows elapsed time.
+    setActivity({
+      label: `Summarizing with ${getProvider(settings.defaultSummaryProvider).label}`,
+      percent: null,
+      startedAt: Date.now(),
+    });
     await updateNote(id, { state: "summarizing" });
     try {
       const content = await summarize(
@@ -216,6 +261,7 @@ export default function MeetingDetailPage() {
       setError(String(e));
       await updateNote(id, { state: "error" });
     } finally {
+      setActivity(null);
       setProcessing(null);
     }
   };
@@ -382,6 +428,28 @@ export default function MeetingDetailPage() {
                 Summarize
               </button>
             )}
+            {segments.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-[13px]"
+                onClick={runTranscription}
+                disabled={!!processing}
+              >
+                {processing === "transcribing" ? "Transcribing\u2026" : "Transcribe Again"}
+              </Button>
+            )}
+            {summary && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-[13px]"
+                onClick={runSummary}
+                disabled={!!processing}
+              >
+                {processing === "summarizing" ? "Summarizing\u2026" : "Summarize Again"}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -464,6 +532,13 @@ export default function MeetingDetailPage() {
             </button>
           ))}
         </div>
+
+        {/* Progress of the running transcription or summary */}
+        {activity && (
+          <div style={{ marginTop: 16 }}>
+            <ActivityProgress activity={activity} />
+          </div>
+        )}
 
         {/* Error banner */}
         {error && (

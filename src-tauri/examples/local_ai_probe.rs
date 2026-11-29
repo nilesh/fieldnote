@@ -17,7 +17,11 @@ async fn main() {
             let model = arg(3).unwrap_or_else(|| "base".to_string());
             let models_dir = std::path::PathBuf::from(std::env::var("HOME").expect("HOME"))
                 .join("Library/Application Support/com.fieldnote.app/models");
-            match transcribe_with_whisper_cpp(&models_dir, &file, &model, arg(4)).await {
+            let report = |stage, percent: Option<u8>| match percent {
+                Some(p) => println!("  progress: {stage:?} {p}%"),
+                None => println!("  progress: {stage:?}"),
+            };
+            match transcribe_with_whisper_cpp(&models_dir, &file, &model, arg(4), &report).await {
                 Ok(segs) => {
                     println!("transcribe OK: {} segments in {:.1}s", segs.len(), started.elapsed().as_secs_f32());
                     for s in segs.iter().take(5) {

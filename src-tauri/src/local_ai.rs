@@ -8,8 +8,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use tauri::Manager;
-use tokio::io::AsyncWriteExt;
+use tauri::{Emitter, Manager};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// Directories where Homebrew and user-level installers put CLI tools. Apps
 /// launched from Finder do not inherit the shell PATH, so these are searched
@@ -107,13 +107,76 @@ async fn run_tool(mut cmd: tokio::process::Command, name: &str) -> Result<(), St
     }
 }
 
+/// A step of local transcription, reported while it runs.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriptionStage {
+    /// Downloading the Whisper model (first use only).
+    DownloadingModel,
+    /// Converting the recording to the audio format Whisper needs.
+    PreparingAudio,
+    /// Whisper is running; `percent` is reported for this stage.
+    Transcribing,
+}
+
+/// Called with each stage change and, while transcribing, each percentage.
+pub type ProgressFn<'a> = &'a (dyn Fn(TranscriptionStage, Option<u8>) + Send + Sync);
+
+/// "whisper_print_progress_callback: progress =  11%" to 11.
+fn parse_whisper_progress(line: &str) -> Option<u8> {
+    let rest = line.split("progress =").nth(1)?;
+    rest.trim().trim_end_matches('%').trim().parse().ok()
+}
+
+/// Run whisper-cli, reporting the percentages it prints on stderr.
+async fn run_whisper(mut cmd: tokio::process::Command, progress: ProgressFn<'_>) -> Result<(), String> {
+    let mut child = cmd
+        .env("PATH", child_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run whisper-cli: {e}"))?;
+
+    let stderr = child.stderr.take().ok_or("whisper-cli stderr unavailable")?;
+    let mut lines = BufReader::new(stderr).lines();
+    let mut tail: Vec<String> = Vec::new();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if let Some(percent) = parse_whisper_progress(&line) {
+            progress(TranscriptionStage::Transcribing, Some(percent.min(100)));
+        } else if !line.trim().is_empty() {
+            // Keep the last few lines for the error message.
+            if tail.len() == 4 {
+                tail.remove(0);
+            }
+            tail.push(line);
+        }
+    }
+
+    let status = child.wait().await.map_err(|e| format!("Failed to run whisper-cli: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "whisper-cli exited with code {}: {}",
+            status.code().unwrap_or(-1),
+            tail.join(" | ")
+        ))
+    }
+}
+
 /// Return the path of the model file, downloading it on first use.
-async fn ensure_model(models_dir: &Path, model: &str) -> Result<PathBuf, String> {
+async fn ensure_model(
+    models_dir: &Path,
+    model: &str,
+    progress: ProgressFn<'_>,
+) -> Result<PathBuf, String> {
     let file_name = model_file_name(model)?;
     let path = models_dir.join(file_name);
     if path.is_file() {
         return Ok(path);
     }
+    progress(TranscriptionStage::DownloadingModel, None);
 
     std::fs::create_dir_all(models_dir).map_err(|e| e.to_string())?;
     let partial = models_dir.join(format!("{file_name}.part"));
@@ -142,6 +205,7 @@ pub async fn transcribe_with_whisper_cpp(
     file_path: &str,
     model: &str,
     language: Option<String>,
+    progress: ProgressFn<'_>,
 ) -> Result<Vec<LocalSegment>, String> {
     let whisper = find_tool("whisper-cli").ok_or_else(|| {
         "Local Whisper is not installed. Install it with: brew install whisper-cpp".to_string()
@@ -158,7 +222,7 @@ pub async fn transcribe_with_whisper_cpp(
     let mut ffmpeg_input = std::ffi::OsString::from("file:");
     ffmpeg_input.push(&audio);
 
-    let model_path = ensure_model(models_dir, model).await?;
+    let model_path = ensure_model(models_dir, model, progress).await?;
 
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -169,6 +233,7 @@ pub async fn transcribe_with_whisper_cpp(
 
     let result = async {
         // whisper.cpp expects 16 kHz mono WAV.
+        progress(TranscriptionStage::PreparingAudio, None);
         let wav = work_dir.join("audio.wav");
         let mut convert = tokio::process::Command::new(ffmpeg);
         convert
@@ -188,9 +253,15 @@ pub async fn transcribe_with_whisper_cpp(
             .arg(&model_path)
             .arg("-f")
             .arg(&wav)
-            .args(["-l", &lang, "-oj", "-np", "-of"])
+            // -mc 0: do not feed earlier text back in as context. With context,
+            // one repeated phrase in a quiet stretch can lock the decoder into
+            // repeating it for the rest of the recording.
+            .args(["-mc", "0"])
+            // -pp prints a percentage on stderr as the audio is processed.
+            .args(["-l", &lang, "-oj", "-np", "-pp", "-of"])
             .arg(&out_prefix);
-        run_tool(transcribe, "whisper-cli").await?;
+        progress(TranscriptionStage::Transcribing, Some(0));
+        run_whisper(transcribe, progress).await?;
 
         let json = std::fs::read_to_string(out_prefix.with_extension("json"))
             .map_err(|e| format!("whisper-cli produced no transcript: {e}"))?;
@@ -229,7 +300,17 @@ pub async fn transcribe_local(
         .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("models");
-    transcribe_with_whisper_cpp(&models_dir, &file_path, &model, language).await
+
+    // Progress goes to the frontend as "transcription-progress" events.
+    let emitter = app.clone();
+    let path_for_events = file_path.clone();
+    let report = move |stage: TranscriptionStage, percent: Option<u8>| {
+        let _ = emitter.emit(
+            "transcription-progress",
+            serde_json::json!({ "filePath": path_for_events, "stage": stage, "percent": percent }),
+        );
+    };
+    transcribe_with_whisper_cpp(&models_dir, &file_path, &model, language, &report).await
 }
 
 // ─── Summaries ────────────────────────────────────────────────────────────────

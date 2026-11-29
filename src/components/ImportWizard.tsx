@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   Upload,
   Usb,
@@ -33,6 +34,8 @@ interface UsbFileEntry {
   name: string;
   size: number;
   signature: string;
+  /** Recording length, computed by the backend from size and format. */
+  durationMs: number;
 }
 
 // ─── Local types ─────────────────────────────────────────────────────────────
@@ -330,7 +333,6 @@ export default function ImportWizard({
       setDeviceFiles(
         rawFiles.map((f) => ({
           ...f,
-          durationMs: estimateDuration(f.size, f.name),
           recordedAt: parseRecordedAt(f.name),
         }))
       );
@@ -470,8 +472,22 @@ export default function ImportWizard({
 
         const mp3Name = note.filename.replace(/\.[^.]+$/, ".mp3");
 
-        // Transcribe with the model chosen in Settings (local or OpenAI)
-        const whisperSegs = await transcribeFile(settings, audioPath, mp3Name);
+        // Transcribe with the model chosen in Settings (local or OpenAI).
+        // Local Whisper reports a percentage, which moves the bar within
+        // this file's share of the speech-to-text step.
+        const stopListening = await listen<{ percent: number | null }>(
+          "transcription-progress",
+          (event) => {
+            const done = i + (event.payload.percent ?? 0) / 100;
+            setTranscriptionProgress(10 + Math.round((done / notesToProcess.length) * 30));
+          }
+        );
+        let whisperSegs;
+        try {
+          whisperSegs = await transcribeFile(settings, audioPath, mp3Name);
+        } finally {
+          stopListening();
+        }
 
         const segments = toTranscriptionSegments(note.id, whisperSegs, settings.transcriptionModel);
         await setTranscriptions(note.id, segments);
