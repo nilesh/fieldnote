@@ -166,6 +166,42 @@ pub struct FileEntry {
     pub name: String,
     pub size: u32,
     pub signature: String,
+    /// Recording length, worked out from the file's size and format version.
+    pub duration_ms: u64,
+}
+
+/// Recording length in milliseconds. The device does not send a duration;
+/// like HiNotes, it is derived from the size, using the byte rate that the
+/// entry's format version implies (48 kHz WAV, 16 kHz WAV, MP3 and so on).
+fn recording_duration_ms(version: u8, size: u32, name: &str) -> u64 {
+    let size = size as u64;
+    let lower = name.to_ascii_lowercase();
+    // Older naming ("20250101120000REC1.wav") is 32 bytes per millisecond;
+    // dated names ("2025Sep10-140630-Rec19.hda") hold four times as much time.
+    let old_style = lower.len() > 17
+        && lower.as_bytes()[..14].iter().all(u8::is_ascii_digit)
+        && lower[14..].starts_with("rec")
+        && lower.ends_with(".wav");
+    let base = if old_style {
+        size / 32
+    } else if lower.ends_with(".hda") || lower.ends_with(".wav") {
+        size / 32 * 4
+    } else {
+        0
+    };
+    let pcm = size.saturating_sub(44); // WAV data after its 44-byte header
+    match version {
+        1 => base * 2,
+        2 => pcm / 96,
+        3 => pcm / 192,
+        5 => size / 12,
+        6 => size / 16,
+        7 => size / 10,
+        8 => pcm / 32,
+        9 => pcm / 64,
+        10 => size.saturating_sub(126) * 1000 / 2077,
+        _ => base,
+    }
 }
 
 // ─── Device status types ──────────────────────────────────────────────────────
@@ -904,7 +940,7 @@ fn parse_file_list(data: &[u8], max_count: usize) -> Result<Vec<FileEntry>, Stri
     let mut files = Vec::new();
     while pos < data.len() && files.len() < max_count {
         if pos + 4 > data.len() { break; }
-        let _version = data[pos];
+        let version = data[pos];
         let name_len = ((data[pos + 1] as usize) << 16)
                      | ((data[pos + 2] as usize) << 8)
                      |  (data[pos + 3] as usize);
@@ -937,7 +973,8 @@ fn parse_file_list(data: &[u8], max_count: usize) -> Result<Vec<FileEntry>, Stri
         if files.len() < 3 {
             eprintln!("[USB DEBUG] file[{}]: name={:?} size={} sig={}", files.len(), name, size, signature);
         }
-        files.push(FileEntry { name, size, signature });
+        let duration_ms = recording_duration_ms(version, size, &name);
+        files.push(FileEntry { name, size, signature, duration_ms });
     }
 
     Ok(files)

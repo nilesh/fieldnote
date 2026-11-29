@@ -45,6 +45,8 @@ interface UsbFileEntry {
   name: string;
   size: number;
   signature: string;
+  /** Recording length, computed by the backend from size and format. */
+  durationMs: number;
 }
 
 interface DisplayFile extends UsbFileEntry {
@@ -77,12 +79,6 @@ function parseRecordedAt(filename: string): number {
     return new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}`).getTime();
   }
   return Date.now();
-}
-
-function estimateDuration(size: number, filename: string): number {
-  if (filename.toLowerCase().endsWith(".hda")) return Math.round((size / 32) * 4);
-  if (filename.toLowerCase().endsWith(".wav")) return Math.round(size / 32);
-  return 0;
 }
 
 type ImportStatus = "idle" | "importing" | "done" | "error";
@@ -144,7 +140,6 @@ export default function DevicePage() {
           const existing = await getNoteBySignature(f.signature).catch(() => null);
           return {
             ...f,
-            durationMs: estimateDuration(f.size, f.name),
             recordedAt: parseRecordedAt(f.name),
             alreadyImported: !!existing,
           };

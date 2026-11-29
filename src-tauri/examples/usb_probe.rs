@@ -18,7 +18,16 @@ fn main() {
         Err(e) => { println!("INFO ERR: {e}"); std::process::exit(2); }
     }
     let files = match s.list_files() {
-        Ok(f) => { println!("list OK: {} files; first={:?}", f.len(), f.first()); f }
+        Ok(f) => {
+            println!("list OK: {} files", f.len());
+            let mut newest: Vec<_> = f.iter().collect();
+            newest.sort_by(|a, b| b.name.cmp(&a.name));
+            for e in newest.iter().take(8) {
+                let secs = e.duration_ms / 1000;
+                println!("  {:<30} {:>10} bytes  {}:{:02}:{:02}", e.name, e.size, secs / 3600, secs / 60 % 60, secs % 60);
+            }
+            f
+        }
         Err(e) => { println!("LIST ERR: {e}"); std::process::exit(3); }
     };
 
